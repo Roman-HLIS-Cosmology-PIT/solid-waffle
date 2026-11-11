@@ -33,6 +33,7 @@ dependencies = { file = "requirements.txt" }
 # On a mac, install optional dependencies with `pip install '.[dev]'` (include the single quotes)
 [tool.setuptools.dynamic.optional-dependencies]
 dev = { file = "requirements-dev.txt" }
+psf = { file = "requirements-psf.txt" }
 
 [build-system]
 requires = [
