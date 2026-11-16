@@ -162,7 +162,7 @@ def reflection_power(pars, wl, theta=0.0, model="3-layer"):
     return out
 
 
-def predict_ratio(pars, wl, theta=0.0, model="3-layer", led=True):
+def predict_ratio(pars, wl, theta=0.0, model="3-layer", led=True, reftheta=None):
     """
     Predicted ratio of flux (with ice) / flux (without ice) for a 3-layer model.
 
@@ -178,6 +178,8 @@ def predict_ratio(pars, wl, theta=0.0, model="3-layer", led=True):
         The model. The only option right now is "3-layer".
     led : bool, optional
         Whether this is an LED case.
+    reftheta : float, optional
+        The angle of incidence corresponding to response=1. If not given, uses theta.
 
     Returns
     -------
@@ -191,12 +193,13 @@ def predict_ratio(pars, wl, theta=0.0, model="3-layer", led=True):
     sigma = np.array([0.0143, 0.0186, 0.0271, 0.0385, 0.0515, 0.0550])
     if not led:
         sigma = np.zeros_like(wl)
+    rtheta = theta if reftheta is None else reftheta
 
     for j in range(nwl):
         arc = modfilterdetector(pars, wl[j])
-        p0, p1 = arc.transmitted_power(wl[j] + sigma[j], [theta])
+        p0, p1 = arc.transmitted_power(wl[j] + sigma[j], [rtheta])
         if sigma[j] > 0:
-            q0, q1 = arc.transmitted_power(wl[j] - sigma[j], [theta])
+            q0, q1 = arc.transmitted_power(wl[j] - sigma[j], [rtheta])
         else:
             q0, q1 = p0, p1
         arc.add_ice_layer(pars[-1])
@@ -579,6 +582,7 @@ def _process_single_column(
     tresets,
     regpar,
     mods,
+    extrathetas,
 ):
     """Picklable version of processing one superpixel."""
 
@@ -614,7 +618,17 @@ def _process_single_column(
         cpars[-1] = thicknesses[it]
         box2_j[it, :] = predict_ratio(cpars, wlt, theta=theta_j, led=False)
 
-    return j, pars_j, rmsf_j, dratio_j, box_j, box2_j
+    # this is for the table of relative responses at each angle
+    box3_j = None
+    if extrathetas is not None:
+        box3_j = np.zeros((len(extrathetas), len(thicknesses), len(wlt)))
+        for k in range(len(extrathetas)):
+            for it in range(len(thicknesses)):
+                box3_j[k, it, :] = predict_ratio(
+                    cpars, wlt, theta=extrathetas[k] * np.pi / 180.0, led=False, reftheta=theta_j
+                )
+
+    return j, pars_j, rmsf_j, dratio_j, box_j, box2_j, box3_j
 
 
 def extract_from_2d(vals, nb, cfg, dt_init=1.0e-3, timestamps=None, tempdata=None):
@@ -634,6 +648,13 @@ def extract_from_2d(vals, nb, cfg, dt_init=1.0e-3, timestamps=None, tempdata=Non
     box = np.ones((nt, len(wlt), nc), dtype=np.float32)
     thicknesses = np.linspace(cfg["ICE_T"][0], cfg["ICE_T"][1], cfg["ICE_T"][2])
     box2 = np.ones((len(thicknesses), len(wlt), nc), dtype=np.float32)
+
+    use_extrathetas = "EXTRATHETA" in cfg
+    if use_extrathetas:
+        extrathetas = cfg["EXTRATHETA"]
+        box3 = np.zeros((len(extrathetas), len(thicknesses), len(wlt), nc))
+    else:
+        box3 = None
 
     dratio = np.zeros((6 * nt, nc), dtype=np.float32)
 
@@ -659,13 +680,14 @@ def extract_from_2d(vals, nb, cfg, dt_init=1.0e-3, timestamps=None, tempdata=Non
                 cfg["T_RESET"],
                 cfg.get("REGPAR", 0.0),
                 cfg.get("MODS", None),
+                cfg.get("EXTRATHETA", None),
             )
             for j in range(0, cfg.get("STOP", nc), cfg.get("DSKIP", 1))
         ]
 
         # Gather results as they complete
         for _, future in enumerate(futures):
-            j, pars_j, rmsf_j, dratio_j, box_j, box2_j = future.result()
+            j, pars_j, rmsf_j, dratio_j, box_j, box2_j, box3_j = future.result()
 
             # Unpack results back into your primary arrays
             pars[:, j] = pars_j
@@ -673,6 +695,8 @@ def extract_from_2d(vals, nb, cfg, dt_init=1.0e-3, timestamps=None, tempdata=Non
             dratio[:, j] = dratio_j
             box[:, :, j] = box_j
             box2[:, :, j] = box2_j
+            if use_extrathetas:
+                box3[:, :, :, j] = box3_j
 
             # Print progress tracking
             _twelve = min(12, len(timestamps))
@@ -680,7 +704,7 @@ def extract_from_2d(vals, nb, cfg, dt_init=1.0e-3, timestamps=None, tempdata=Non
             r2 = (pars_j[-1] - pars_j[-5]) / (timestamps[-1] - timestamps[-5]) * 1000
             print(f"run {j:4d} {rmsf[j]:7.5f} {r1:7.4f} {r2:7.4f} {pars[-1, j] * 1000:6.2f}", flush=True)
 
-    return pars, rmsf, box, box2, dratio
+    return pars, rmsf, box, box2, dratio, box3
 
 
 def icefit_main(cfg):
@@ -710,6 +734,8 @@ def icefit_main(cfg):
 
         - MAX_WORKERS : number of parallel workers (default=64)
 
+        - EXTRATHETA : list of additional angles of incidence to report (in degrees)
+
     """
 
     tresets = cfg["T_RESET"]  # reset epochs
@@ -730,7 +756,7 @@ def icefit_main(cfg):
         # vals = x.reshape(np.shape(vals))
         print("vals[:nt,0] =", vals[:nt, 0])
 
-        pars, rmsf, box, box2, dratio = extract_from_2d(
+        pars, rmsf, box, box2, dratio, box3 = extract_from_2d(
             vals, nb, cfg, dt_init=0.008, timestamps=timestamps, tempdata=f["TEMP_MPA"].data[1:]
         )
 
@@ -846,18 +872,28 @@ def icefit_main(cfg):
     relrsp2.header["TKMIN"] = (cfg["ICE_T"][0], "first ice thickness in um")
     relrsp2.header["TKMAX"] = (cfg["ICE_T"][1], "last ice thickness in um")
     relrsp2.header["NTK"] = (cfg["ICE_T"][2], "number of ice thicknesses")
-    fits.HDUList(
-        [
-            phdu,
-            fits.ImageHDU(pic.astype(np.float32), name="WATERFAL"),
-            fits.ImageHDU(rmsf.reshape((18, nb, nb)).astype(np.float32), name="RESID"),
-            fits.ImageHDU(timestamps[1:], name="TIMESTMP"),
-            fits.ImageHDU(canvas * 1000, name="FPAPLOT", header=fits.Header(dict(sorted(hdr.items())))),
-            relrsp,
-            relrsp2,
-            fits.ImageHDU(dratio, name="RESID_B"),
-        ]
-    ).writeto(cfg["OUTPUT"], overwrite=True)
+    hdul = [
+        phdu,
+        fits.ImageHDU(pic.astype(np.float32), name="WATERFAL"),
+        fits.ImageHDU(rmsf.reshape((18, nb, nb)).astype(np.float32), name="RESID"),
+        fits.ImageHDU(timestamps[1:], name="TIMESTMP"),
+        fits.ImageHDU(canvas * 1000, name="FPAPLOT", header=fits.Header(dict(sorted(hdr.items())))),
+        relrsp,
+        relrsp2,
+        fits.ImageHDU(dratio, name="RESID_B"),
+    ]
+    if "EXTRATHETA" in cfg:
+        relrsp3 = fits.ImageHDU(box3, name="RELRSP3")
+        relrsp3.header["IWLMIN"] = (cfg["IWL"][0], "inverse wavelength of first slice in um**-1")
+        relrsp3.header["IWLMAX"] = (cfg["IWL"][1], "inverse wavelength of last slice in um**-1")
+        relrsp3.header["NIWL"] = (cfg["IWL"][2], "number of inverse wavelengths")
+        relrsp3.header["TKMIN"] = (cfg["ICE_T"][0], "first ice thickness in um")
+        relrsp3.header["TKMAX"] = (cfg["ICE_T"][1], "last ice thickness in um")
+        relrsp3.header["NTK"] = (cfg["ICE_T"][2], "number of ice thicknesses")
+        for k in range(len(cfg["EXTRATHETA"])):
+            relrsp3.header[f"TH{k+1:04d}"] = (cfg["EXTRATHETA"][k], "Incidence in deg")
+        hdul.append(relrsp3)
+    fits.HDUList(hdul).writeto(cfg["OUTPUT"], overwrite=True)
 
     # make table of thicknesses
     with fits.open(cfg["TREND"]) as f:

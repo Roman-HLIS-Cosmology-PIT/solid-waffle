@@ -152,7 +152,7 @@ def stepquad(t, npost=2):
 
     # first, get matrix m with f(t_j) = m[j, k] v[k] where v = {a, b, c, d}
 
-    _t = t - np.median(t)  # for numerical conditioning if t contains a large offset (e.g., MJD)
+    _t = t - np.mean(t)
 
     m = np.zeros((4, 4))
     m[:, 0] = np.array(_t) ** 2
@@ -450,11 +450,15 @@ def build_trend_file_main(cfg, nt=None, update=False):
 
     # make image, 2D version, and time stamps
     im = fits.PrimaryHDU(cube.reshape((norder + 1, nled, nsca * nseg**2, nt)))
-    im2d = fits.ImageHDU(
-        np.transpose(cube.reshape((norder + 1, nled, nsca * nseg**2, nt)), axes=(0, 1, 3, 2)).reshape(
-            (norder + 1, nled * nt, nsca * nseg**2)
-        ),
-        name="TRDISP",
+    im2d = (
+        fits.ImageHDU(
+            np.transpose(cube.reshape((norder + 1, nled, nsca * nseg**2, nt)), axes=(0, 1, 3, 2)).reshape(
+                (norder + 1, nled * nt, nsca * nseg**2)
+            ),
+            name="TRDISP",
+        )
+        if cfg.get("TRDISP", True)
+        else fits.ImageHDU(name="TRDISP")
     )
     tmi = fits.ImageHDU(tm, name="TIMESTMP")
 
