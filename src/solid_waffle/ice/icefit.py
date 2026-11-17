@@ -624,6 +624,8 @@ def _process_single_column(
         box3_j = np.zeros((len(extrathetas), len(thicknesses), len(wlt)))
         for k in range(len(extrathetas)):
             for it in range(len(thicknesses)):
+                cpars = np.copy(pars_j[:7])
+                cpars[-1] = thicknesses[it]
                 box3_j[k, it, :] = predict_ratio(
                     cpars, wlt, theta=extrathetas[k] * np.pi / 180.0, led=False, reftheta=theta_j
                 )

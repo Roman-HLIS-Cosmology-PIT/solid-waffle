@@ -340,6 +340,32 @@ def test_icefit(tmp_path):
         ]
     ).writeto(f"{path}/test_trend.fits")
 
+    # make the YAML file: simple version
+    with open(f"{path}/fit.yaml", "w") as s:
+        _y = (
+            f"---\n"
+            f"TREND: {path}/test_trend.fits\n"
+            f"OUTPUT: {path}/ice_out_x.fits\n"
+            f"IWL: [2.2, 0.4, 46]\n"
+            f"ICE_T: [0.0, 0.3, 7]\n"
+            f"MAX_WORKERS: 2\n"
+            f"REGPAR: 0.1\n"
+            f"T_RESET:\n"
+            f"  - 8.5\n"
+            f"STOP: 1\n"
+            f"...\n"
+        )
+        s.write(_y)
+    # Run icefit (remember it needs a rotation key)
+    with open(f"{path}/fit.yaml") as f:
+        cfg = yaml.safe_load(f)
+    with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}):
+        icefit_main(cfg)
+    with fits.open(f"{path}/ice_out_x.fits") as f:
+        assert "RELRSP3" not in f
+
+    # --- now do the main test ---
+
     # make the YAML file
     with open(f"{path}/fit.yaml", "w") as s:
         _y = (
@@ -354,6 +380,7 @@ def test_icefit(tmp_path):
             f"  - 8.5\n"
             f"MODS:\n"
             f"  BAND1WT: 0.5\n"
+            f"EXTRATHETA: [45.0, 80.0]\n"
             f"STOP: 4\n"
             f"...\n"
         )
@@ -443,3 +470,19 @@ def test_icefit(tmp_path):
         assert -0.003 < f["RELRSP2"].data[2, 25, 3] - f["RELRSP"].data[4, 25, 3] < 0.003
         assert -0.005 < f["RELRSP2"].data[4, 15, 3] - f["RELRSP"].data[9, 15, 3] < 0.005
         assert -0.005 < f["RELRSP2"].data[4, 25, 3] - f["RELRSP"].data[9, 25, 3] < 0.005
+
+        # now the angle-of-incidence test
+        assert np.shape(f["RELRSP3"].data) == (2, 7, 46, 72)
+        assert np.allclose(
+            f["RELRSP3"].data[1, ::3, ::15, 0].T,
+            np.array(
+                [
+                    [0.6168, 0.8016, 0.5973],
+                    [0.7416, 0.7499, 0.7702],
+                    [0.6409, 0.7458, 0.6675],
+                    [0.5835, 0.6431, 0.7157],
+                ]
+            ),
+            atol=1.0e-3,
+        )
+        assert np.all(f["RELRSP3"].data[..., 4:] == 0)  # not filled in
