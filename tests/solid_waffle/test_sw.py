@@ -376,7 +376,8 @@ def test_run(tmp_path):
         for t in i:
             flat_signal.append(t)
     # print("VTPE", np.nanmedian(np.array(flat_vtpe) / np.array(flat_signal)))
-    assert -0.0052 < np.nanmedian(np.array(flat_vtpe) / np.array(flat_signal)) < -0.0028
+    with pytest.warns(RuntimeWarning, match=r"invalid value encountered in divide"):
+        assert -0.0052 < np.nanmedian(np.array(flat_vtpe) / np.array(flat_signal)) < -0.0028
     # check tstart
     tslices = vtpe_hdul[0].data
     assert len(tslices) == 4

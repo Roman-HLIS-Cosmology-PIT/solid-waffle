@@ -744,7 +744,11 @@ def icefit_main(cfg):
     npfix = 8 + len(cfg["T_RESET"])  # number of 'fixed' parameters (not per epoch)
 
     with fits.open(cfg["TREND"]) as f:
-        nb = math.isqrt(np.shape(f[1].data)[-1] // 18)
+        try:
+            nc = np.shape(f[0].data)[-2]
+        except IndexError:
+            nc = np.shape(f["TRDISP"].data)[-1]
+        nb = math.isqrt(nc // 18)
         print(f[2].data - f[2].data[0], flush=True)
         vals = f[3].data
         # nc = np.shape(vals)[1]

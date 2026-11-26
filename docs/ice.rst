@@ -333,3 +333,36 @@ You should include in your slurm script something like:
   python icefit.py fit1.yaml  # give the YAML file
 
 The ``NUMBA_NUM_THREADS`` and ``OMP_NUM_THREADS`` environment variables are necessary for efficient execution since the code is parallelized at a higher level. The ``ICEFIT_ROTATION_KEY`` integer chooses a way to transform the basis so that printouts used to diagnose convergence, etc. in the logfiles do not correspond to physical indices of refraction and layer thicknesses. The code does not save the ``ICEFIT_ROTATION_KEY`` value in the output file.
+
+Exporting as an ASDF file
+=========================
+
+The above files can be exported as an ASDF file (one per chip) to be used by ``romanimpreprocess``. There is a command-line interface, e.g., to export WFI06:
+
+.. code-block:: bash
+
+  python -m solid_waffle.ice.export_asdf icefit-261102.fits 6
+
+This will produce a file ``icefit-261102_wfi06.asdf``. Alternatively, you could build the ASDF tree from a Python command:
+
+.. code-block:: python
+
+  from solid_waffle.ice.export_asdf import convert_one_sca
+
+  asdf_file = convert_one_sca("icefit-261102.fits", 6)
+
+The ASDF file will have the fields:
+
+- ``meta`` : The metadata (FITS headers).
+
+- ``mjd`` : The timestamps of each epoch.
+
+- ``pars`` : The coating parameters for that SCA (with the same blinding as the FITS file: this is a copy/paste).
+
+- ``reset_mjd`` : The list of reset epochs (delimiting the decontamination cycles).
+
+- ``RELRSP2`` : The relative response; 4D array: axis 0 = thickness; axis 1 = inverse-wavelength; axis 2 = super-pixel y; axis 3 = super-pixel x.
+
+- ``RESID`` : The residual map (RMS); 2D array: axis 0 = super-pixel y; axis 1 = super-pixel x.
+
+- ``thickness`` : The thickness table; 3D array: axis 0 = epoch; axis 1 = super-pixel y; axis 2 = super-pixel x.

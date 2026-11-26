@@ -1849,7 +1849,7 @@ class Config:
         phdu = fits.PrimaryHDU(data=t_slices)
         phdr = phdu.header
         phdr["N_HOTPIX"] = (len(self.hotX), "number of hot pixels")
-        phdr["N_TSLICES"] = (len(t_slices), "number of time slices used")
+        phdr["NTSLICES"] = (len(t_slices), "number of time slices used")
         thdu = fits.BinTableHDU.from_columns(
             [
                 fits.Column(name="hotpix_x", format="K", array=self.hotX),

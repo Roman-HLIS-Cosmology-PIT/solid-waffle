@@ -6,11 +6,12 @@ from unittest import mock
 
 import asdf
 import numpy as np
+import pytest
 import yaml
 from astropy.io import fits
 from astropy.time import Time
 from psfsim.filter_detector_properties import FilterDetector
-from solid_waffle.ice import MnemonicTable, _dlcommand, build_trend_file_main, icefit_main
+from solid_waffle.ice import MnemonicTable, _dlcommand, build_trend_file_main, export_asdf, icefit_main
 
 
 def _subdownload(*args, **kwargs):
@@ -359,7 +360,9 @@ def test_icefit(tmp_path):
     # Run icefit (remember it needs a rotation key)
     with open(f"{path}/fit.yaml") as f:
         cfg = yaml.safe_load(f)
-    with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}):
+    with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}), pytest.warns(
+        RuntimeWarning, match=r"divide by zero encountered in divide"
+    ), pytest.warns(RuntimeWarning, match=r"invalid value encountered in divide"):
         icefit_main(cfg)
     with fits.open(f"{path}/ice_out_x.fits") as f:
         assert "RELRSP3" not in f
@@ -390,7 +393,9 @@ def test_icefit(tmp_path):
     # Run icefit (remember it needs a rotation key)
     with open(f"{path}/fit.yaml") as f:
         cfg = yaml.safe_load(f)
-    with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}):
+    with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}), pytest.warns(
+        RuntimeWarning, match=r"divide by zero encountered in divide"
+    ), pytest.warns(RuntimeWarning, match=r"invalid value encountered in divide"):
         icefit_main(cfg)
 
     # check the outputs
@@ -464,6 +469,7 @@ def test_icefit(tmp_path):
         # thickness table
         assert np.shape(f["RELRSP2"].data) == (7, 46, 72)
         assert np.all(np.abs(f["RELRSP2"].data[0, :, :4] - 1) < 1.0e-4)
+        rr2 = f["RELRSP2"].data[:, :, :4].reshape((7, 46, 2, 2))
 
         # assert they agree
         assert -0.003 < f["RELRSP2"].data[2, 15, 3] - f["RELRSP"].data[4, 15, 3] < 0.003
@@ -486,3 +492,48 @@ def test_icefit(tmp_path):
             atol=1.0e-3,
         )
         assert np.all(f["RELRSP3"].data[..., 4:] == 0)  # not filled in
+
+    # convert to ASDF
+    export_asdf.convert_one_sca(f"{path}/ice_out.fits", 1).write_to(f"{path}/ice_out_wfi01.asdf")
+    with asdf.open(f"{path}/ice_out_wfi01.asdf") as af:
+        print(af.info(max_rows=None))
+
+        # check metadata
+        assert af["meta"]["chip"] == 1
+        assert af["meta"]["from_file"] == f"{path}/ice_out.fits"
+
+        # thickness-based table
+        assert np.shape(af["RELRSP2"]) == (7, 46, 2, 2)
+        assert np.allclose(af["RELRSP2"], rr2)
+        assert 0.39999 < af["meta"]["RELRSP2"]["IWLMAX"] < 0.40001
+        assert 2.19999 < af["meta"]["RELRSP2"]["IWLMIN"] < 2.20001
+        assert af["meta"]["RELRSP2"]["NTK"] == 7
+        assert af["meta"]["RELRSP2"]["NIWL"] == 46
+        assert -0.00001 < af["meta"]["RELRSP2"]["TKMIN"] < 0.00001
+        assert 0.29999 < af["meta"]["RELRSP2"]["TKMAX"] < 0.30001
+
+        # timestamps
+        assert np.allclose(62000.1 + t[1:], af["mjd"])
+        assert len(af["reset_mjd"]) == 1
+        assert 62008.59 < af["reset_mjd"][0] < 62008.61
+
+        # residual
+        assert 0.999 < af["RESID"][1, 0] / var**0.5 < 1.001
+
+        # thickness data
+        assert np.shape(af["thickness"]) == (10, 2, 2)
+        for j in range(10):
+            aft = af["thickness"][j].ravel() - 0.02 * (j + 1)
+            assert np.all(np.abs(aft) < 0.004)
+
+
+def test_exc(tmp_path):
+    """Test exception with too-short file."""
+
+    fn = str(tmp_path) + "/temp.csv"
+    with open(fn, "w") as f:
+        f.write("ObsTime,EUValue\n")
+        f.write("2026-11-24T23:59:59.605,0.0\n")
+
+    with pytest.raises(ValueError):
+        MnemonicTable(fn)
