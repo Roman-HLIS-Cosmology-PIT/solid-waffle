@@ -11,7 +11,14 @@ import yaml
 from astropy.io import fits
 from astropy.time import Time
 from psfsim.filter_detector_properties import FilterDetector
-from solid_waffle.ice import MnemonicTable, _dlcommand, build_trend_file_main, export_asdf, icefit_main
+from solid_waffle.ice import (
+    MnemonicTable,
+    _dlcommand,
+    build_trend_file_main,
+    export_asdf,
+    get_relative_response,
+    icefit_main,
+)
 
 
 def _subdownload(*args, **kwargs):
@@ -525,6 +532,26 @@ def test_icefit(tmp_path):
         for j in range(10):
             aft = af["thickness"][j].ravel() - 0.02 * (j + 1)
             assert np.all(np.abs(aft) < 0.004)
+
+        # relative response
+        print("0, 4 ->", rr2[0, 4, :, :])
+        print("1, 4 ->", rr2[1, 4, :, :])
+        rr, dq = get_relative_response(af, 62004.0, 0.62, verbose=True)
+        assert np.shape(rr) == (4088, 4088)
+        assert np.shape(dq) == (4088, 4088)
+        assert np.all(dq[512::1024, 512::1024] == 0)
+        assert np.allclose(
+            rr[512::1024, 512::1024],
+            np.array(
+                [
+                    [0.91736, 0.92374, 0.94001, 0.94987],
+                    [0.92219, 0.92825, 0.94332, 0.95159],
+                    [0.93638, 0.94092, 0.94626, 0.95092],
+                    [0.94543, 0.94797, 0.94938, 0.95069],
+                ]
+            ),
+            atol=3.0e-4,
+        )
 
 
 def test_exc(tmp_path):

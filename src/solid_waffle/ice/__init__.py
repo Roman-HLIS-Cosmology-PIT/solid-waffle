@@ -1,6 +1,8 @@
 import importlib.util
 
-__all__ = ["build_trend_file"]
+__all__ = ["get_relative_response"]
+
+from .response import get_relative_response
 
 """Conditional import of the ice fitting code."""
 
