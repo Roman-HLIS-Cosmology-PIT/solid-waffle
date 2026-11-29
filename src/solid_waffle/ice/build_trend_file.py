@@ -333,11 +333,18 @@ def build_trend_file_main(cfg, nt=None, update=False):
         dks = []
 
         for iled in range(-1, nled):
-            leds = f"{iled+2:1d}"
             for it in range(nt):
                 thisrow = passtable[it]
+
+                # which LED
+                offset_flats = 0
+                if thisrow[0] == 1063 and thisrow[1] >= 7 and iled >= 0:
+                    # then we are in Rachael's guide window cycling pattern
+                    offset_flats = (thisrow[2] - 1) % 4
+                leds = f"{iled+2+offset_flats:03d}"
+
                 _f = (
-                    f"r{thisrow[0]:05d}{thisrow[1]:02d}{thisrow[2]:03d}00100{leds}001_0001"
+                    f"r{thisrow[0]:05d}{thisrow[1]:02d}{thisrow[2]:03d}001{leds}001_0001"
                     f"_wfi{isca+1:02d}_dark"
                 )
                 fn1 = _f + "%2F"
