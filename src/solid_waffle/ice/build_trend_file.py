@@ -317,16 +317,16 @@ def build_trend_file_main(cfg, nt=None, update=False):
         "GET",
         (
             "https://mast.stsci.edu/edp/api/v0.1/mnemonics/spa/roman/data?mnemonic=WFI_MCE_ADC_WTSM00"
-            f"&s_time={cfg["TRANGE"][0]}&e_time={cfg["TRANGE"][1]}&result_format=csv"
+            f"&s_time={cfg_trange[0]}&e_time={cfg_trange[1]}&result_format=csv"
         ),
         "-H",
         os.path.expandvars("Authorization: token $MAST_API_TOKEN"),
         "--compressed",
         "--output",
-        f"{cfg["TEMPDIR"]}/temperature.csv",
+        f"{cfg_tempdir}/temperature.csv",
     ]
     _dlcommand[0](proc, capture_output=True, text=True)
-    temp_table = MnemonicTable(f"{cfg["TEMPDIR"]}/temperature.csv")
+    temp_table = MnemonicTable(f"{cfg_tempdir}/temperature.csv")
 
     # need to check each SCA in each Band at each time
     usefiles = []
