@@ -61,7 +61,8 @@ def get_relative_response(tree, mjd, wl, resid_cut_scale=2.0, resid_cut_floor=0.
     thickness = (1 - frac) * tree["thickness"][pos] + frac * tree["thickness"][pos + 1]
     if verbose:
         print(f"Interpolating: pos={pos}, frac={frac:.4f}")
-        print(f"  date range = {tree["mjd"][pos]} -> {tree["mjd"][pos+1]}")
+        mjd = tree["mjd"]
+        print(f"  date range = {mjd[pos]} -> {mjd[pos+1]}")
         print(f"  thickness = {thickness} {np.shape(thickness)}")
 
     # now spline the relative response
