@@ -305,7 +305,7 @@ def build_trend_file_main(cfg, nt=None, update=False):
         os.path.expandvars("Authorization: token $MAST_API_TOKEN"),
         "--compressed",
         "--output",
-        f"{cfg["TEMPDIR"]}/voltage.csv",
+        f"{cfg_tempdir}/voltage.csv",
     ]
     _dlcommand[0](proc, capture_output=True, text=True)
     voltage_table = MnemonicTable(f"{cfg_tempdir}/voltage.csv")
