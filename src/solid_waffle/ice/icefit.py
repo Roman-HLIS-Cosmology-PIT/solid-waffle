@@ -827,7 +827,7 @@ def icefit_main(cfg):
                         3 * b + 2,
                         origin[j, 1] + iy * factor : origin[j, 1] + (iy + 1) * factor,
                         origin[j, 0] + ix * factor : origin[j, 0] + (ix + 1) * factor,
-                    ] = pars[5 + b].reshape((18, nb, nb))[j, iy, ix]
+                    ] = pars[6 + b].reshape((18, nb, nb))[j, iy, ix]
                     hdr[f"FR{3 * b + 3:04d}"] = f"Gray term cycle {b}"
                     canvas[
                         3 * b,

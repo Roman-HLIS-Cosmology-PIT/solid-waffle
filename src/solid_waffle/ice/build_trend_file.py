@@ -341,6 +341,9 @@ def build_trend_file_main(cfg, nt=None, update=False):
                 if thisrow[0] == 1063 and thisrow[1] >= 7 and iled >= 0:
                     # then we are in Rachael's guide window cycling pattern
                     offset_flats = (thisrow[2] - 1) % 4
+                if thisrow[0] == 1039 and thisrow[1] >= 4 and iled >= 0:
+                    # then we are in Rachael's guide window cycling pattern
+                    offset_flats = (thisrow[2] - 1) % 4
                 leds = f"{iled+2+offset_flats:03d}"
 
                 _f = (
