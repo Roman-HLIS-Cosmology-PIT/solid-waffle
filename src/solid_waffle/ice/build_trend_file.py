@@ -291,13 +291,15 @@ def build_trend_file_main(cfg, nt=None, update=False):
             temp_trend_data[:nt_old] = f["TEMP_MPA"].data
 
     # get voltage data
+    cfg_trange = cfg["TRANGE"]
+    cfg_tempdir = cfg["TEMPDIR"]
     proc = [
         "curl",
         "-X",
         "GET",
         (
             "https://mast.stsci.edu/edp/api/v0.1/mnemonics/spa/roman/data?mnemonic=WFI_MCE_SRCS_PD2_V"
-            f"&s_time={cfg["TRANGE"][0]}&e_time={cfg["TRANGE"][1]}&result_format=csv"
+            f"&s_time={cfg_trange[0]}&e_time={cfg_trange[1]}&result_format=csv"
         ),
         "-H",
         os.path.expandvars("Authorization: token $MAST_API_TOKEN"),
@@ -306,7 +308,7 @@ def build_trend_file_main(cfg, nt=None, update=False):
         f"{cfg["TEMPDIR"]}/voltage.csv",
     ]
     _dlcommand[0](proc, capture_output=True, text=True)
-    voltage_table = MnemonicTable(f"{cfg["TEMPDIR"]}/voltage.csv")
+    voltage_table = MnemonicTable(f"{cfg_tempdir}/voltage.csv")
 
     # get the temperature data
     proc = [
