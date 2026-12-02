@@ -19,6 +19,7 @@ from solid_waffle.ice import (
     get_relative_response,
     icefit_main,
 )
+from solid_waffle.ice.icefit import _rot, modsqrt
 
 
 def _subdownload(*args, **kwargs):
@@ -100,6 +101,14 @@ def _subdownload(*args, **kwargs):
                 }
             }
         ).write_to(cfile)
+
+
+def test_numba():
+    """Ensure coverage of njit-compiled functions."""
+
+    assert np.allclose(_rot.py_func(1.0 / 6.0), np.array([[0.5, np.sqrt(3) / 2.0], [-np.sqrt(3) / 2.0, 0.5]]))
+    assert 1.99999 < modsqrt(4.0) < 2.00001
+    assert 0.42888 < modsqrt(0.0) < 0.42889
 
 
 def test_trend1(tmp_path):
@@ -370,7 +379,7 @@ def test_icefit(tmp_path):
     with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}), pytest.warns(
         RuntimeWarning, match=r"divide by zero encountered in divide"
     ), pytest.warns(RuntimeWarning, match=r"invalid value encountered in divide"):
-        icefit_main(cfg)
+        icefit_main(cfg | {"EXTRACT_ONE_FROM_PARALLEL": True})
     with fits.open(f"{path}/ice_out_x.fits") as f:
         assert "RELRSP3" not in f
 

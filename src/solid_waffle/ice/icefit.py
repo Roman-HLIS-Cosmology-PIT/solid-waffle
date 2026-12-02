@@ -686,6 +686,27 @@ def extract_from_2d(vals, nb, cfg, dt_init=1.0e-3, timestamps=None, tempdata=Non
             )
             for j in range(0, cfg.get("STOP", nc), cfg.get("DSKIP", 1))
         ]
+        # run one case outside of parallel for coverage
+        if cfg.get("EXTRACT_ONE_FROM_PARALLEL", False):
+            j = 0
+            _process_single_column(
+                j,
+                vals[:, j],
+                dt_init,
+                timestamps,
+                theta[j],
+                False,
+                False,
+                nt,
+                npfix,
+                wlt,
+                thicknesses,
+                tempdata,
+                cfg["T_RESET"],
+                cfg.get("REGPAR", 0.0),
+                cfg.get("MODS", None),
+                cfg.get("EXTRATHETA", None),
+            )
 
         # Gather results as they complete
         for _, future in enumerate(futures):
