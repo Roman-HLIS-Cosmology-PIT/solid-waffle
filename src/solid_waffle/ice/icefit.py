@@ -932,7 +932,7 @@ def icefit_main(cfg):
     np.savetxt(cfg["OUTPUT"][:-5] + "_thickness.dat", thickness)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     with open(sys.argv[1]) as f:
         cfg = yaml.safe_load(f)
     icefit_main(cfg)

@@ -107,8 +107,8 @@ def test_numba():
     """Ensure coverage of njit-compiled functions."""
 
     assert np.allclose(_rot.py_func(1.0 / 6.0), np.array([[0.5, np.sqrt(3) / 2.0], [-np.sqrt(3) / 2.0, 0.5]]))
-    assert 1.99999 < modsqrt(4.0) < 2.00001
-    assert 0.42888 < modsqrt(0.0) < 0.42889
+    assert 1.99999 < modsqrt.py_func(4.0) < 2.00001
+    assert 0.42888 < modsqrt.py_func(0.0) < 0.42889
 
 
 def test_trend1(tmp_path):
