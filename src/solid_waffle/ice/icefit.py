@@ -130,38 +130,6 @@ def get_aoi(nb):
     return aoi
 
 
-def reflection_power(pars, wl, theta=0.0, model="3-layer"):
-    """
-    Predicted transmission power.
-
-    Parameters
-    ----------
-    pars : np.ndarray of float
-        Length 6. Ordering is: n1, n2, n3, t1, t2, t3.
-    wl : np.ndarray of float
-        Wavelengths in microns.
-    theta : float, optional
-        The angle of incidence (in radians).
-    model : str, optional
-        The model. The only option right now is "3-layer".
-
-    Returns
-    -------
-    np.ndarray of float
-        The predicted reflection powers at the specified wavelengths, same size as `wl`.
-    """
-
-    nwl = len(wl)
-    out = np.zeros(nwl)
-
-    for j in range(nwl):
-        arc = modfilterdetector(pars, wl[j])
-        p0, p1 = arc.transmitted_power(wl[j], [theta])
-        out[j] = 1 - ((p0 + p1) / 2).ravel()[0]
-
-    return out
-
-
 def predict_ratio(pars, wl, theta=0.0, model="3-layer", led=True, reftheta=None):
     """
     Predicted ratio of flux (with ice) / flux (without ice) for a 3-layer model.
