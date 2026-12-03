@@ -19,6 +19,7 @@ from solid_waffle.ice import (
     get_relative_response,
     icefit_main,
 )
+from solid_waffle.ice.build_trend_file import destep_image2
 from solid_waffle.ice.icefit import _rot, modsqrt
 
 
@@ -109,6 +110,16 @@ def test_numba():
     assert np.allclose(_rot.py_func(1.0 / 6.0), np.array([[0.5, np.sqrt(3) / 2.0], [-np.sqrt(3) / 2.0, 0.5]]))
     assert 1.99999 < modsqrt.py_func(4.0) < 2.00001
     assert 0.42888 < modsqrt.py_func(0.0) < 0.42889
+
+
+def test_destep_image2():
+    """Test of destep_image2."""
+
+    im = np.ones((2, 7))
+    im[1, :5] = 1.01 ** np.linspace(0, 4, 5)
+    destep_image2(im, np.linspace(0, 5, 7), 5)
+    print(im)
+    assert np.allclose(im, 1.01 ** np.array([[0, 0, 0, 0, 0, 2.5, 2.5], [0, 1, 2, 3, 4, 2.5, 2.5]]))
 
 
 def test_trend1(tmp_path):

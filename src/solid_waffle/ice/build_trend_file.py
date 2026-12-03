@@ -494,7 +494,7 @@ def build_trend_file_main(cfg, nt=None, update=False):
     fits.HDUList([im, im2d, tmi, im_destep, thdu, vhdu]).writeto(cfg["OUT"], overwrite=True)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     with open(sys.argv[1]) as f:
         cfg = yaml.safe_load(f)
     update = sys.argv[-1] == "--update"
