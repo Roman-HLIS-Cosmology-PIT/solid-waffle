@@ -1,12 +1,14 @@
 """Tests for ice functions."""
 
 import copy
+import importlib
 import os
 from unittest import mock
 
 import asdf
 import numpy as np
 import pytest
+import solid_waffle
 import yaml
 from astropy.io import fits
 from astropy.time import Time
@@ -102,6 +104,29 @@ def _subdownload(*args, **kwargs):
                 }
             }
         ).write_to(cfile)
+
+
+def test_noimport():
+    """Test missing imports."""
+
+    try:
+        solid_waffle.ice._force_missing[0] = True
+        importlib.reload(solid_waffle.ice)
+
+        # now this should execute the alternative code
+        with pytest.raises(ImportError):
+            solid_waffle.ice.icefit_main()
+        with pytest.raises(ImportError):
+            solid_waffle.ice.build_trend_file_main()
+        with pytest.raises(ImportError):
+            solid_waffle.ice._dlcommand()
+        with pytest.raises(ImportError):
+            solid_waffle.ice.MnemonicTable()
+
+    finally:
+        # make sure we put this back
+        solid_waffle.ice._force_missing[0] = False
+        importlib.reload(solid_waffle.ice)
 
 
 def test_numba():
@@ -572,6 +597,14 @@ def test_icefit(tmp_path):
             ),
             atol=3.0e-4,
         )
+
+        # now test some weird behaviors
+        rr, dq = get_relative_response(af, 62009.0, 0.62, verbose=True)
+        assert 0.899 < np.median(rr) < 0.902
+        afc = copy.deepcopy(af.tree)
+        afc["reset_mjd"].append(62020.0)
+        with pytest.raises(ValueError, match=r".*Insufficient calibrations in this decon cycle.*"):
+            get_relative_response(afc, 62022.0, 0.62, verbose=True)
 
 
 def test_exc(tmp_path):
