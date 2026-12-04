@@ -47,6 +47,8 @@ USEFIELDS_L1 = {
     "instrument": {
         "data_encoding_offset": ("DATAENC", "Data Encoding Offset"),
         "detector": ("DETECTOR", "Detector"),
+        "l1_data_encoding_offset_removed": ("L1DEC_RM", ""),
+        "l1_reference_read_added": ("RFRD_ADD", ""),
         "name": ("INSTRUME", "Instrument Name"),
         "optical_element": ("OPTELMNT", "Element Name"),
     },
@@ -129,8 +131,15 @@ def main(input_dir=None, output_dir=None, fmatch="*.asdf", format="wfi_tvac"):
             if format == "flight_eng":
                 alldata[0, :, :4096] = f["roman"]["reference_read"]
                 alldata[0, :, -128:] = f["roman"]["reference_amp33"]
+                dec = (
+                    np.int32(0)
+                    if f["roman"]["meta"]["instrument"].get("l1_data_encoding_offset_removed", False)
+                    else f["roman"]["meta"]["instrument"]["data_encoding_offset"]
+                )
                 _offset = (
-                    alldata[0].astype(np.int32) - f["roman"]["meta"]["instrument"]["data_encoding_offset"]
+                    np.int32(0)
+                    if f["roman"]["meta"]["instrument"].get("l1_reference_read_added", False)
+                    else (alldata[0].astype(np.int32) - dec)
                 )
                 for j in range(n):
                     data[j, :, :] = np.clip(_offset + data[j].astype(np.int32), 0, 65535)
