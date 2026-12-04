@@ -334,8 +334,11 @@ You should include in your slurm script something like:
 
 The ``NUMBA_NUM_THREADS`` and ``OMP_NUM_THREADS`` environment variables are necessary for efficient execution since the code is parallelized at a higher level. The ``ICEFIT_ROTATION_KEY`` integer chooses a way to transform the basis so that printouts used to diagnose convergence, etc. in the logfiles do not correspond to physical indices of refraction and layer thicknesses. The code does not save the ``ICEFIT_ROTATION_KEY`` value in the output file.
 
+ASDF packaging / retrieval of relative response model
+=====================================================
+
 Exporting as an ASDF file
-=========================
+-------------------------
 
 The above files can be exported as an ASDF file (one per chip) to be used by ``romanimpreprocess``. There is a command-line interface, e.g., to export WFI06:
 
@@ -366,3 +369,25 @@ The ASDF file will have the fields:
 - ``RESID`` : The residual map (RMS); 2D array: axis 0 = super-pixel y; axis 1 = super-pixel x.
 
 - ``thickness`` : The thickness table; 3D array: axis 0 = epoch; axis 1 = super-pixel y; axis 2 = super-pixel x.
+
+Extracting the Relative Response from an ASDF file
+--------------------------------------------------
+
+The relative response can be extracted from the function:
+
+.. code-block:: python
+
+    import asdf
+    from solid_waffle.ice.response import get_relative_response
+
+    mjd = 62005.1  # the MJD where I want the response
+    wl = 1.29  # target wavelength in microns
+    with asdf.open("icefit-261102.fits") as af:
+        rr, dq = get_relative_response(af, mjd, wl, resid_cut_scale=2.0, resid_cut_floor=0.005)
+
+This returns the relative response ``rr`` as a 4088x4088 array, defined as the response divided by the initial epoch. There is also a `dq` array with the following bits (0 = normal, 1 = flagged):
+
+- bit 0 : interpolated pixel
+- bits 1-7 : reserved
+
+The residual scale and floor control the superpixel masking in the model (the above clips pixels with residuals at least 2x the median *and* 0.5% absolute).
