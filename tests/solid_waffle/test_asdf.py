@@ -116,7 +116,9 @@ def tflight(tmp_path, v):
             )
         datacubes.append(data)
 
-        _offset = data[0].astype(np.int32) - data_encoding_offset
+        _offset = (
+            np.int32(0) if v == 3 else data[0].astype(np.int32) - data_encoding_offset
+        )  # subtract except in one case
         subdata = np.zeros_like(data[1:])
         for k in range(np.shape(subdata)[0]):
             subdata[k] = np.clip(
@@ -145,6 +147,11 @@ def tflight(tmp_path, v):
                 "read_pattern": [[1], [2], [3, 4, 5], [6, 7, 8], [9]],
                 "start_time": Time("2026-10-21T18:52:45.013", format="isot"),
                 "end_time": Time("2026-10-21T18:53:29.288", format="isot"),
+            }
+        if v == 3:
+            meta["instrument"] |= {
+                "l1_data_encoding_offset_removed": True,
+                "l1_reference_read_added": True,
             }
         asdf.AsdfFile(
             {
@@ -249,5 +256,5 @@ def tflight(tmp_path, v):
 def test_flight(tmp_path):
     """Wrapper for flight tests."""
 
-    for v in range(3):
+    for v in range(4):
         tflight(tmp_path, v)
