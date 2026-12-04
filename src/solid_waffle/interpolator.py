@@ -1,6 +1,7 @@
 """Toolbox for interpolating solid-waffle outputs."""
 
 import math
+import warnings
 
 import numpy as np
 from scipy.interpolate import CloughTocher2DInterpolator
@@ -54,7 +55,13 @@ def _medsmooth(im, dx, expand=1, ignore=None, distort=1.0e-6):
             imx[im > ignore[1]] = np.nan
 
     # make subimage
-    subim = np.nanmedian(imx.reshape((ny // dx, dx, nx // dx, dx)), axis=(1, 3))
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message=".*All-NaN slice encountered.*",
+            category=RuntimeWarning,
+        )
+        subim = np.nanmedian(imx.reshape((ny // dx, dx, nx // dx, dx)), axis=(1, 3))
     iy, ix = np.where(np.isfinite(subim))
     vals = subim[iy, ix]
     _y = (iy + 0.5) * dx - 0.5
