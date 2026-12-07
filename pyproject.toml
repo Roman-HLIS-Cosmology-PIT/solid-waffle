@@ -11,7 +11,8 @@ authors = [
     { name = "Anna Porredon", email = "Annamaria.Porredon@ciemat.es" },
     { name = "Nihar Dalal", email = "dalal.64@osu.edu" },
     { name = "Amy Albert", email = "albert.299@osu.edu" },
-    { name = "Elle Moore", email = "moore.5248@osu.edu" }
+    { name = "Elle Moore", email = "moore.5248@osu.edu" },
+    { name = "Chun-Hao To", email = "chto@uchicago.edu" }
 ]
 maintainers = [
     { name = "Roman High Latitude Imaging Survey Cosmology Project Infrastructure Team" }
