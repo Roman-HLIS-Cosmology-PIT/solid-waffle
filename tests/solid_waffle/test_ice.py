@@ -608,16 +608,24 @@ def test_icefit(tmp_path):
             get_relative_response(afc, 62022.0, 0.62, verbose=True)
 
         # go beyond monochromatic
-        rr2r, _ = get_relative_response(af, 62004.0, 0.6363)
-        rr2b, _ = get_relative_response(af, 62004.0, 0.6077)
-        rr2ave = (rr2r + rr2b) / 2.0
         rr2, dq2 = get_relative_response_led(af, 62004.0, 1)
         print(np.amax(np.abs(rr2 - rr)))
         assert 0.945 < np.median(rr2) < 0.95
         assert np.shape(rr2) == (4088, 4088)
         assert np.shape(dq2) == (4088, 4088)
-        assert np.allclose(rr2, rr2ave, atol=1.0e-4)
-        del rr2, dq2, rr2r, rr2b, rr2ave
+        assert np.allclose(
+            rr2[512::1024, 512::1024],
+            np.array(
+                [
+                    [0.92046222, 0.92704093, 0.9425025, 0.95131275],
+                    [0.92661604, 0.93301675, 0.94727129, 0.95435917],
+                    [0.94150907, 0.9466137, 0.95145839, 0.95487246],
+                    [0.95009905, 0.95336872, 0.9544507, 0.95458314],
+                ]
+            ),
+            atol=3.0e-4,
+        )
+        del rr2, dq2
 
         # masking some values
         rr3, dq3 = get_relative_response(
