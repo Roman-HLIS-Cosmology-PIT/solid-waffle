@@ -607,6 +607,7 @@ def test_icefit(tmp_path):
         with pytest.raises(ValueError, match=r".*Insufficient calibrations in this decon cycle.*"):
             get_relative_response(afc, 62022.0, 0.62, verbose=True)
 
+        # go beyond monochromatic
         rr2r, _ = get_relative_response(af, 62004.0, 0.6363)
         rr2b, _ = get_relative_response(af, 62004.0, 0.6077)
         rr2ave = (rr2r + rr2b) / 2.0
@@ -616,6 +617,14 @@ def test_icefit(tmp_path):
         assert np.shape(rr2) == (4088, 4088)
         assert np.shape(dq2) == (4088, 4088)
         assert np.allclose(rr2, rr2ave, atol=1.0e-4)
+        del rr2, dq2, rr2r, rr2b, rr2ave
+
+        # masking some values
+        rr3, dq3 = get_relative_response(
+            af, 62009.0, 0.62, resid_cut_scale=0.0, resid_cut_floor=1.01 * var**0.5
+        )
+        assert 0.89 < np.median(rr3) < 0.9
+        assert np.count_nonzero(dq3) == 12533808
 
 
 def test_exc(tmp_path):
@@ -628,3 +637,6 @@ def test_exc(tmp_path):
 
     with pytest.raises(ValueError):
         MnemonicTable(fn)
+
+    with pytest.raises(ValueError):
+        get_relative_response_led({}, 62000.0, 3, model="ask an alien species to help")
