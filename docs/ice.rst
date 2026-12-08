@@ -378,12 +378,16 @@ The relative response can be extracted from the function:
 .. code-block:: python
 
     import asdf
-    from solid_waffle.ice.response import get_relative_response
+    from solid_waffle.ice.response import get_relative_response, get_relative_response_led
 
     mjd = 62005.1  # the MJD where I want the response
     wl = 1.29  # target wavelength in microns
     with asdf.open("icefit-261102.fits") as af:
         rr, dq = get_relative_response(af, mjd, wl, resid_cut_scale=2.0, resid_cut_floor=0.005)
+
+    # this version gets the equivalent for an LED band (1-6)
+    band = 1  # bluest band
+    rr2, dq2 = get_relative_response_led(af, mjd, band)
 
 This returns the relative response ``rr`` as a 4088x4088 array, defined as the response divided by the initial epoch. There is also a `dq` array with the following bits (0 = normal, 1 = flagged):
 

@@ -19,6 +19,7 @@ from solid_waffle.ice import (
     build_trend_file_main,
     export_asdf,
     get_relative_response,
+    get_relative_response_led,
     icefit_main,
 )
 from solid_waffle.ice.build_trend_file import destep_image2
@@ -605,6 +606,16 @@ def test_icefit(tmp_path):
         afc["reset_mjd"].append(62020.0)
         with pytest.raises(ValueError, match=r".*Insufficient calibrations in this decon cycle.*"):
             get_relative_response(afc, 62022.0, 0.62, verbose=True)
+
+        rr2r, _ = get_relative_response(af, 62004.0, 0.6363)
+        rr2b, _ = get_relative_response(af, 62004.0, 0.6077)
+        rr2ave = (rr2r + rr2b) / 2.0
+        rr2, dq2 = get_relative_response_led(af, 62004.0, 1)
+        print(np.amax(np.abs(rr2 - rr)))
+        assert 0.945 < np.median(rr2) < 0.95
+        assert np.shape(rr2) == (4088, 4088)
+        assert np.shape(dq2) == (4088, 4088)
+        assert np.allclose(rr2, rr2ave, atol=1.0e-4)
 
 
 def test_exc(tmp_path):

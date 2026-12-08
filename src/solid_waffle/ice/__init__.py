@@ -1,9 +1,9 @@
 import importlib.util
 
-__all__ = ["get_relative_response"]
+__all__ = ["get_relative_response", "get_relative_response_led"]
 
 from ._cond import _force_missing
-from .response import get_relative_response
+from .response import get_relative_response, get_relative_response_led
 
 """Conditional import of the ice fitting code."""
 
