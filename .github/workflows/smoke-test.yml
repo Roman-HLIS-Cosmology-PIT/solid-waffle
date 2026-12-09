@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 
 env:
-  OMP_NUM_THREADS=2
+  OMP_NUM_THREADS: 2
 
 jobs:
   build:
