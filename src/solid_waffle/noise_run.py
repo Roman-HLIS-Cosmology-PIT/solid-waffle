@@ -19,6 +19,7 @@ from scipy import linalg
 from scipy.signal import convolve
 
 from . import pyirc
+from .asdf_to_fits import origfile
 
 
 def run_noise(arglist, verbose=False):
@@ -539,7 +540,12 @@ def run_noise(arglist, verbose=False):
     nbad3 = np.sum(convolve(badmap, np.ones((3, 3)), mode="same") > 0.5)
     nbad5 = np.sum(convolve(badmap, np.ones((5, 5)), mode="same") > 0.5)
 
+    # primary HDU has the data provenance information
     primary_hdu = fits.PrimaryHDU()
+    for k in range(nfile):
+        primary_hdu.header[f"ORIG{k+1:04d}"] = (origfile(filelist[k]), f"file name for dark {k+1}")
+
+    # output cube HDU --- this is modst of the data
     out_hdu = fits.ImageHDU(outcube)
     out_hdu.header["EXTNAME"] = "NOISE"
     out_hdu.header["TGROUP"] = tgroup

@@ -19,6 +19,7 @@ from astropy.io import fits
 from scipy.special import eval_legendre
 
 from . import pyirc
+from .asdf_to_fits import origfile
 
 
 def build_linearity_file(infile):
@@ -141,6 +142,7 @@ def build_linearity_file(infile):
     ncblock_use = ncblock
     if "STOP" in pars:
         ncblock_use = min(ncblock, int(pars["STOP"]))
+    source_files = []
     for i in range(ncblock_use):
         xmin = dx * i
         xmax = xmin + dx
@@ -165,6 +167,13 @@ def build_linearity_file(infile):
                 filelist.append(thisname)
             flists.append(filelist)
             ntslice[j] = pyirc.get_num_slices(pars["RAMPS"][j]["FORMAT"], filelist[0])
+
+            # now get the same but for the *original* files
+            if i == 0:
+                source_files_this_ramp = []
+                for k in range(len(filelist)):
+                    source_files_this_ramp.append(origfile(filelist[k]))
+                source_files.append(source_files_this_ramp)
 
         # now get the median cubes
         # also need to get the Smin and Smax
@@ -405,6 +414,8 @@ def build_linearity_file(infile):
                 "author": "linearity_run.py",
                 "description": "linearity_run.py",
                 "instrument": {"detector": "WFI{:02d}".format(int(pars["SCA"])), "name": "WFI"},
+                "source_files": source_files,
+                "script": pars,
                 "origin": "PIT - solid-waffle",
                 "date": datetime.now(timezone.utc).isoformat(),
                 "pedigree": pedigree,

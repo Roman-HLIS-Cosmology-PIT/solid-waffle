@@ -181,5 +181,30 @@ def main(input_dir=None, output_dir=None, fmatch="*.asdf", format="wfi_tvac"):
             fits.HDUList([h, h2]).writeto(new_file_path, overwrite=True)
 
 
+def origfile(fn):
+    """Gets the original ASDF file name (defaults to the FITS if not converted by solid_waffle).
+
+    Parameters
+    ----------
+    fn : str
+        The current file name.
+
+    Returns
+    -------
+    str
+        The original file name, excluding the path.
+
+    """
+
+    fn = str(fn)
+
+    with fits.open(fn) as f:
+        if "CONFIG" in f and "ORIGFILE" in f["CONFIG"].header:
+            orig = f["CONFIG"].header["ORIGFILE"]
+        else:
+            orig = fn.split("/")[-1]
+    return orig
+
+
 if __name__ == "__main__":  # pragma: no cover
     main(format=sys.argv[1] if len(sys.argv) > 1 else "wfi_tvac")

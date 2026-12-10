@@ -154,7 +154,13 @@ def test_intlin(tmp_path):
                 data[0, t, :, nside:] = np.clip(refsig + noise[:, nside:], 0, 65535).astype(np.uint16)
 
             fn = tmp_path + f"/99999999_data_{x[0]:s}_{sq+1:03d}.fits"
-            fitsfile = fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(data)])
+            if x[0] == "dark" and sq == 1:
+                fitsfile = fits.HDUList(
+                    [fits.PrimaryHDU(), fits.ImageHDU(data), fits.ImageHDU(np.zeros((2, 2)), name="CONFIG")]
+                )
+                fitsfile["CONFIG"].header["ORIGFILE"] = "test_this_didnt_actually_exist_haha.asdf"
+            else:
+                fitsfile = fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(data)])
             fitsfile[0].header["TGROUP"] = tfr
             fitsfile.writeto(fn, overwrite=True)
             print(
@@ -226,6 +232,11 @@ def test_intlin(tmp_path):
 
     # now let's look at the file
     with fits.open(tmp_path + "/noiseprop.fits") as nf:
+        assert nf[0].header["ORIG0001"] == "99999999_data_dark_001.fits"
+        assert nf[0].header["ORIG0002"] == "test_this_didnt_actually_exist_haha.asdf"
+        assert nf[0].header["ORIG0003"] == "99999999_data_dark_003.fits"
+        assert nf[0].header["ORIG0004"] == "99999999_data_dark_004.fits"
+
         # bias/reset stuff
         bias = nf["NOISE"].data[nf["NOISE"].header["BIAS"]]
         assert 4910.0 < np.percentile(bias, 1.0) < 4980.0
@@ -343,6 +354,16 @@ def test_intlin(tmp_path):
             assert meta["telescope"] == "ROMAN"
             for _x in ["author", "date", "description", "pedigree", "useafter"]:
                 assert meta[_x] is not None
+
+            # source files
+            assert meta["script"]["P_ORDER"] == 5  # just spot-checking the script is here
+            assert len(meta["source_files"]) == 3
+            assert meta["source_files"][-1] == [
+                "99999999_data_dark_001.fits",
+                "test_this_didnt_actually_exist_haha.asdf",
+                "99999999_data_dark_003.fits",
+                "99999999_data_dark_004.fits",
+            ]
 
             # ASDF - FITS output consistency
             assert np.allclose(af["roman"]["data"], ff[0].data[:6], rtol=1.0e-6)
