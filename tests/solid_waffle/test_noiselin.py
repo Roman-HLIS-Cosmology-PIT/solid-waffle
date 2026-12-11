@@ -159,6 +159,7 @@ def test_intlin(tmp_path):
                     [fits.PrimaryHDU(), fits.ImageHDU(data), fits.ImageHDU(np.zeros((2, 2)), name="CONFIG")]
                 )
                 fitsfile["CONFIG"].header["ORIGFILE"] = "test_this_didnt_actually_exist_haha.asdf"
+                fitsfile[0].header["T_START"] = "2026-11-29T22:48:58.308"
             else:
                 fitsfile = fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(data)])
             fitsfile[0].header["TGROUP"] = tfr
@@ -364,6 +365,13 @@ def test_intlin(tmp_path):
                 "99999999_data_dark_003.fits",
                 "99999999_data_dark_004.fits",
             ]
+
+            # timestamps
+            assert len(meta["mjd"]) == 3
+            assert not np.isfinite(meta["mjd"][2][0])
+            assert not np.isfinite(meta["mjd"][2][2])
+            assert not np.isfinite(meta["mjd"][2][3])
+            assert 61373.945 < meta["mjd"][2][1] < 61373.955
 
             # ASDF - FITS output consistency
             assert np.allclose(af["roman"]["data"], ff[0].data[:6], rtol=1.0e-6)
