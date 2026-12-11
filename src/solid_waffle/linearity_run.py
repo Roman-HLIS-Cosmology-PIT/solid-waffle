@@ -16,9 +16,11 @@ from datetime import datetime, timezone
 import asdf
 import numpy as np
 from astropy.io import fits
+from astropy.time import Time
 from scipy.special import eval_legendre
 
 from . import pyirc
+from .asdf_to_fits import origfile
 
 
 def build_linearity_file(infile):
@@ -141,6 +143,10 @@ def build_linearity_file(infile):
     ncblock_use = ncblock
     if "STOP" in pars:
         ncblock_use = min(ncblock, int(pars["STOP"]))
+    source_files = []
+    mjds = []
+    leds = []
+    fluxes = []
     for i in range(ncblock_use):
         xmin = dx * i
         xmax = xmin + dx
@@ -165,6 +171,32 @@ def build_linearity_file(infile):
                 filelist.append(thisname)
             flists.append(filelist)
             ntslice[j] = pyirc.get_num_slices(pars["RAMPS"][j]["FORMAT"], filelist[0])
+
+            # now get the same but for the *original* files
+            if i == 0:
+                source_files_this_ramp = []
+                mjds_this_ramp = []
+                for k in range(len(filelist)):
+                    source_files_this_ramp.append(origfile(filelist[k]))
+                    with fits.open(filelist[k]) as f:
+                        try:
+                            x = Time(f[0].header["T_START"], format="isot", scale="utc").mjd
+                            mjds_this_ramp.append(x)
+                        except KeyError:
+                            mjds_this_ramp.append(np.nan)
+
+                        # get RCS information
+                        led = int(f[0].header.get("RCS_LED", -1))
+                        flux = float(f[0].header.get("RCS_CTS", -1))
+                        if k == 0:
+                            leds.append(led)
+                            fluxes.append(flux)
+                        else:
+                            if led != leds[-1] or np.abs(flux - fluxes[-1]) > 0.5:
+                                raise ValueError(f"inconsistent leds or fluxes in group {j}")
+
+                source_files.append(source_files_this_ramp)
+                mjds.append(mjds_this_ramp)
 
         # now get the median cubes
         # also need to get the Smin and Smax
@@ -405,6 +437,11 @@ def build_linearity_file(infile):
                 "author": "linearity_run.py",
                 "description": "linearity_run.py",
                 "instrument": {"detector": "WFI{:02d}".format(int(pars["SCA"])), "name": "WFI"},
+                "mjd": mjds,
+                "source_files": source_files,
+                "rcs_led": leds,
+                "rcs_flux": fluxes,
+                "script": pars,
                 "origin": "PIT - solid-waffle",
                 "date": datetime.now(timezone.utc).isoformat(),
                 "pedigree": pedigree,
