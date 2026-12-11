@@ -145,6 +145,8 @@ def build_linearity_file(infile):
         ncblock_use = min(ncblock, int(pars["STOP"]))
     source_files = []
     mjds = []
+    leds = []
+    fluxes = []
     for i in range(ncblock_use):
         xmin = dx * i
         xmax = xmin + dx
@@ -182,6 +184,17 @@ def build_linearity_file(infile):
                             mjds_this_ramp.append(x)
                         except KeyError:
                             mjds_this_ramp.append(np.nan)
+
+                        # get RCS information
+                        led = int(f[0].header.get("RCS_LED", -1))
+                        flux = float(f[0].header.get("RCS_CTS", -1))
+                        if k == 0:
+                            leds.append(led)
+                            fluxes.append(flux)
+                        else:
+                            if led != leds[-1] or np.abs(flux - fluxes[-1]) > 0.5:
+                                raise ValueError(f"inconsistent leds or fluxes in group {j}")
+
                 source_files.append(source_files_this_ramp)
                 mjds.append(mjds_this_ramp)
 
@@ -426,6 +439,8 @@ def build_linearity_file(infile):
                 "instrument": {"detector": "WFI{:02d}".format(int(pars["SCA"])), "name": "WFI"},
                 "mjd": mjds,
                 "source_files": source_files,
+                "rcs_led": leds,
+                "rcs_flux": fluxes,
                 "script": pars,
                 "origin": "PIT - solid-waffle",
                 "date": datetime.now(timezone.utc).isoformat(),

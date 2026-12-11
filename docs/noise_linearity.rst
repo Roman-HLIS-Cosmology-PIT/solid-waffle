@@ -294,9 +294,13 @@ Ancillary information that comes out of this exercise includes the following 2D 
 
 The ``meta`` branch contains, among others:
 
-- ``source_files`` : a list of list of strings, indicating the source files. If these were written by ``solid_waffle.asdf_to_fits``, this refers to the original ASDF files even if the FITS files have been renamed.
+- ``source_files`` : a list of list of strings: indicating the source files. If these were written by ``solid_waffle.asdf_to_fits``, this refers to the original ASDF files even if the FITS files have been renamed.
 
-- ``mjd`` : a list of list of floats, indicating the starting MJDs of the files that contributed if these were written by ``solid_waffle.asdf_to_fits`` from a flight file. If the files are not of this type or the time stamp is not recognized, contains NaN.
+- ``mjd`` : a list of list of floats: indicating the starting MJDs of the files that contributed if these were written by ``solid_waffle.asdf_to_fits`` from a flight file. If the files are not of this type or the time stamp is not recognized, contains NaN.
+
+- ``rcs_led`` : a list of ints: the LED band used, in 1-6 (if turned on; defaults to -1 if not on or can't find this information)
+
+- ``rcs_flux`` : a list of floats: the LED fluxes used (if turned on; defaults to -1 if we can't find this information)
 
 Under ``notes``, the input script is stored as ``script``, and as a reminder the string describing the units is in ``units``.
 

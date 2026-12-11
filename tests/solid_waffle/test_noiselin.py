@@ -162,6 +162,9 @@ def test_intlin(tmp_path):
                 fitsfile[0].header["T_START"] = "2026-11-29T22:48:58.308"
             else:
                 fitsfile = fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(data)])
+            if x[0] == "loflat":
+                fitsfile[0].header["RCS_LED"] = 2
+                fitsfile[0].header["RCS_CTS"] = 100
             fitsfile[0].header["TGROUP"] = tfr
             fitsfile.writeto(fn, overwrite=True)
             print(
@@ -355,6 +358,8 @@ def test_intlin(tmp_path):
             assert meta["telescope"] == "ROMAN"
             for _x in ["author", "date", "description", "pedigree", "useafter"]:
                 assert meta[_x] is not None
+            assert meta["rcs_led"] == [-1, 2, -1]
+            assert np.allclose(np.array(meta["rcs_flux"]), np.array([-1, 100, -1]))
 
             # source files
             assert meta["script"]["P_ORDER"] == 5  # just spot-checking the script is here
