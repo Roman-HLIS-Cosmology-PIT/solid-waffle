@@ -19,6 +19,7 @@ from solid_waffle.ice import (
     build_trend_file_main,
     export_asdf,
     get_relative_response,
+    get_relative_response_led,
     icefit_main,
 )
 from solid_waffle.ice.build_trend_file import destep_image2
@@ -606,6 +607,33 @@ def test_icefit(tmp_path):
         with pytest.raises(ValueError, match=r".*Insufficient calibrations in this decon cycle.*"):
             get_relative_response(afc, 62022.0, 0.62, verbose=True)
 
+        # go beyond monochromatic
+        rr2, dq2 = get_relative_response_led(af, 62004.0, 1)
+        print(np.amax(np.abs(rr2 - rr)))
+        assert 0.945 < np.median(rr2) < 0.95
+        assert np.shape(rr2) == (4088, 4088)
+        assert np.shape(dq2) == (4088, 4088)
+        assert np.allclose(
+            rr2[512::1024, 512::1024],
+            np.array(
+                [
+                    [0.92046222, 0.92704093, 0.9425025, 0.95131275],
+                    [0.92661604, 0.93301675, 0.94727129, 0.95435917],
+                    [0.94150907, 0.9466137, 0.95145839, 0.95487246],
+                    [0.95009905, 0.95336872, 0.9544507, 0.95458314],
+                ]
+            ),
+            atol=3.0e-4,
+        )
+        del rr2, dq2
+
+        # masking some values
+        rr3, dq3 = get_relative_response(
+            af, 62009.0, 0.62, resid_cut_scale=0.0, resid_cut_floor=1.01 * var**0.5
+        )
+        assert 0.89 < np.median(rr3) < 0.9
+        assert np.count_nonzero(dq3) == 12533808
+
 
 def test_exc(tmp_path):
     """Test exception with too-short file."""
@@ -617,3 +645,6 @@ def test_exc(tmp_path):
 
     with pytest.raises(ValueError):
         MnemonicTable(fn)
+
+    with pytest.raises(ValueError):
+        get_relative_response_led({}, 62000.0, 3, model="ask an alien species to help")
