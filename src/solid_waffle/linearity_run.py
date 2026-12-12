@@ -11,7 +11,7 @@ build_linearity_file
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import asdf
 import numpy as np
@@ -443,7 +443,7 @@ def build_linearity_file(infile):
                 "rcs_flux": fluxes,
                 "script": pars,
                 "origin": "PIT - solid-waffle",
-                "date": datetime.now(timezone.utc).isoformat(),
+                "date": datetime.now(UTC).isoformat(),
                 "pedigree": pedigree,
                 "reftype": "LINEARITYLEGENDRE",
                 "telescope": "ROMAN",
