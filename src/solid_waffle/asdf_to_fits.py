@@ -183,7 +183,7 @@ def convert_l2(af):
                                 USEFIELDS_L2[metakey][d][1] + f" {j+1:04d}",
                             )
                     else:
-                        if not isinstance(val, (int, float, bool, str)):
+                        if not isinstance(val, int | float | bool | str):
                             val = str(val)
                         data_hdu.header[USEFIELDS_L2[metakey][d][0]] = (val, USEFIELDS_L2[metakey][d][1])
 
@@ -295,7 +295,7 @@ def main(input_dir=None, output_dir=None, fmatch="*.asdf", format="wfi_tvac"):
                                         USEFIELDS_L1[metakey][d][1] + f" {j+1:04d}",
                                     )
                             else:
-                                if not isinstance(val, (int, float, bool, str)):
+                                if not isinstance(val, int | float | bool | str):
                                     val = str(val)
                                 h.header[USEFIELDS_L1[metakey][d][0]] = (val, USEFIELDS_L1[metakey][d][1])
 
