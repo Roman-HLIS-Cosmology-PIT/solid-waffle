@@ -186,7 +186,9 @@ def build_linearity_file(infile):
                             mjds_this_ramp.append(np.nan)
 
                         # get RCS information
-                        led = int(f[0].header.get("RCS_LED", -1))
+                        led = f[0].header.get("RCS_LED", -1)
+                        led = -1 if str(led).strip() == "None" else int(led)
+
                         flux = float(f[0].header.get("RCS_CTS", -1))
                         if k == 0:
                             leds.append(led)
