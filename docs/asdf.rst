@@ -17,7 +17,7 @@ To do so, we provide the ``asdf_to_fits`` utility. This can be used as follows:
 
 The other commonly used formats would be ``wfi_tvac`` (for the Instrument-level TVAC data) or ``wfi_tvac_rst`` (if you want to include the reset-read frames as well).
 
-The above function will make FITS versions of the data: e.g., a file ``myindata/file1.asdf`` gets mapped to ``myoutdata/file1_asdf_to.fits``.
+The above function will make FITS versions of the data: e.g., a file ``myindata/file1.asdf`` gets mapped to ``myoutdata/file1_asdf_to.fits``. It works on Level 1 and Level 2 Roman images. For Level 2 images, it will generate a 3rd order polynomial approximation to the WCS and write it to the FITS header in TAN-SIP convention.
 
 You may also supply the "fmatch" argument in glob format if you want to only convert some files:
 

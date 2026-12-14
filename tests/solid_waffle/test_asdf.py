@@ -2,10 +2,13 @@ import os
 from contextlib import chdir
 
 import asdf
+import astropy.units as u_ap
 import numpy as np
+import requests
 import yaml
 from astropy.io import fits
 from astropy.time import Time
+from astropy.wcs import WCS
 from solid_waffle import asdf_to_fits
 
 
@@ -258,3 +261,40 @@ def test_flight(tmp_path):
 
     for v in range(4):
         tflight(tmp_path, v)
+
+
+def test_l2(tmp_path):
+    """L2 test, pulling a file from the pyimcom wiki."""
+
+    tmp_path = str(tmp_path)
+    os.makedirs(f"{tmp_path}/IN", exist_ok=True)
+    os.makedirs(f"{tmp_path}/OUT", exist_ok=True)
+
+    # get the file
+    rp = requests.get(
+        "https://github.com/Roman-HLIS-Cosmology-PIT/pyimcom/wiki/test-files/imdestripe/sim_L2_F184_1433_11.asdf"
+    )
+    rp.raise_for_status()
+    with open(f"{tmp_path}/IN/test_l2.asdf", "wb") as file:
+        file.write(rp.content)
+
+    asdf_to_fits.main(input_dir=str(tmp_path) + "/IN", output_dir=str(tmp_path) + "/OUT", format="flight_eng")
+
+    with fits.open(f"{tmp_path}/OUT/test_l2_asdf_to.fits") as f:
+        w = WCS(f[0].header)
+        pos = w.pixel_to_world(100, 4000)
+        assert np.abs(pos.ra.to_value(u_ap.deg) - 8.8385322) < 1.0e-4
+        assert np.abs(pos.dec.to_value(u_ap.deg) + 44.04153744) < 1.0e-4
+
+        assert np.allclose(
+            f[0].data[:4, :4],
+            np.array(
+                [
+                    [0.05790043, 0.09205055, -0.0029425, -0.04290771],
+                    [-0.14353943, 0.03483105, 0.06313133, -0.04456425],
+                    [0.06539536, 0.02619219, 0.04458904, 0.08432007],
+                    [-0.02932358, -0.05150986, 0.01990128, 0.11966324],
+                ]
+            ),
+            atol=1.0e-3,
+        )
