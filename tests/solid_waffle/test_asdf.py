@@ -1,9 +1,11 @@
 import os
+import sys
 from contextlib import chdir
 
 import asdf
 import astropy.units as u_ap
 import numpy as np
+import pytest
 import requests
 import yaml
 from astropy.io import fits
@@ -298,3 +300,29 @@ def test_l2(tmp_path):
             ),
             atol=1.0e-3,
         )
+
+
+def test_l2_warning(tmp_path):
+    """L2 test warning, pulling a file from the pyimcom wiki."""
+
+    tmp_path = str(tmp_path)
+    os.makedirs(f"{tmp_path}/IN", exist_ok=True)
+    os.makedirs(f"{tmp_path}/OUT", exist_ok=True)
+
+    # get the file
+    rp = requests.get(
+        "https://github.com/Roman-HLIS-Cosmology-PIT/pyimcom/wiki/test-files/imdestripe/sim_L2_F184_1433_11.asdf"
+    )
+    rp.raise_for_status()
+    with open(f"{tmp_path}/IN/test_l2.asdf", "wb") as file:
+        file.write(rp.content)
+
+    try:
+        _pyimcom = sys.modules["pyimcom"]
+        sys.modules["pyimcom"] = None
+        with pytest.warns(UserWarning):
+            asdf_to_fits.main(
+                input_dir=str(tmp_path) + "/IN", output_dir=str(tmp_path) + "/OUT", format="flight_eng"
+            )
+    finally:
+        sys.modules["pyimcom"] = _pyimcom
