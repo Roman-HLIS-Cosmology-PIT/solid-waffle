@@ -264,6 +264,11 @@ def test_flight(tmp_path):
         tflight(tmp_path, v)
 
 
+@pytest.mark.filterwarnings(
+    "ignore::asdf.exceptions.AsdfConversionWarning",
+    "ignore::asdf.exceptions.AsdfPackageVersionWarning",
+    "ignore:Card is too long, comment will be truncated\\.:astropy.io.fits.verify.VerifyWarning",
+)
 def test_l2(tmp_path):
     """L2 test, pulling a file from the pyimcom wiki."""
 
@@ -301,6 +306,9 @@ def test_l2(tmp_path):
         )
 
 
+@pytest.mark.filterwarnings(
+    "ignore::asdf.exceptions.AsdfConversionWarning", "ignore::asdf.exceptions.AsdfPackageVersionWarning"
+)
 def test_l2_warning(tmp_path):
     """L2 test warning, pulling a file from the pyimcom wiki."""
 
