@@ -1,6 +1,7 @@
 import glob
 import os
 import sys
+import warnings
 
 import asdf
 import numpy as np
@@ -192,6 +193,8 @@ def convert_l2(af):
         lw = LocWCS(tagged_tree_to_custom_tree(af["roman"]["meta"]["wcs"], af))
         lw.wcs_approx_sip(p_order=3)
         data_hdu.header.update(lw.approx_wcs.to_header(relax=True))
+    else:
+        warnings.warn("skipping WCS headers; pip install pyimcom to enable this feature")
     data_hdu.header["CONV_WCS"] = (_haslocwcs, "Has tools for converting GWCS?")
 
     return fits.HDUList([data_hdu, err_hdu, dq_hdu])
