@@ -1,5 +1,4 @@
 import os
-import sys
 from contextlib import chdir
 
 import asdf
@@ -318,11 +317,11 @@ def test_l2_warning(tmp_path):
         file.write(rp.content)
 
     try:
-        _pyimcom = sys.modules["pyimcom"]
-        sys.modules["pyimcom"] = None
+        _haslocwcs = asdf_to_fits._haslocwcs
+        asdf_to_fits._haslocwcs = False
         with pytest.warns(UserWarning):
             asdf_to_fits.main(
                 input_dir=str(tmp_path) + "/IN", output_dir=str(tmp_path) + "/OUT", format="flight_eng"
             )
     finally:
-        sys.modules["pyimcom"] = _pyimcom
+        asdf_to_fits._haslocwcs = _haslocwcs
