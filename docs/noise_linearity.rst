@@ -256,6 +256,13 @@ The fields include:
 
 * ``NEGATIVEPAD`` : How far below the bias level to take as the domain for the polynomial fit.
 
+There are also some *optional* fields:
+
+* ``WEIGHT_ALPHA`` and ``WEIGHT_BETA`` : These allow the ramp groups to be weighted according to the formula::
+
+    weight = 1.0 / (1.0 + WEIGHT_ALPHA*signalrange) / nsamples**WEIGHT_BETA
+
+  where ``signalrange`` is the range of estimated linearized signal in DN, and ``nsamples`` is the mean number of usable samples in that ramp. By default, both ``WEIGHT_ALPHA`` and ``WEIGHT_BETA`` are zero, corresponding to an unweighted fit.
 
 Outputs
 -------
