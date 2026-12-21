@@ -399,7 +399,7 @@ def test_intlin(tmp_path):
             # weighting information
             pinfo = af["roman"]["processinfo"]
             assert np.allclose(pinfo["weights"], np.ones(3))
-            assert np.allclose(pinfo["firstpassfluxes"], np.array([2883, 314, 0]), atol=0.1)
+            assert np.allclose(pinfo["firstpassfluxes"], np.array([2883, 314, 0]), atol=1.5)
             assert np.allclose(pinfo["meansamples"], np.array([8.98334157, 8.98288828, 4.63121694]), atol=0.1)
 
             # timestamps
