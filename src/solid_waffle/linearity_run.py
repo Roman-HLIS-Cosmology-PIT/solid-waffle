@@ -139,6 +139,40 @@ def build_linearity_file(infile):
     else:
         raise ValueError("Only ASDF or FITS bias input currently accepted. Can't read " + infile)
 
+    # get weights
+    firstpassfluxes = np.zeros(nramps)
+    meansamples = np.zeros(nramps)
+    for j in range(nramps):
+        ntslicej = pyirc.get_num_slices(pars["RAMPS"][j]["FORMAT"], pars["RAMPS"][j]["FILE"])
+        ntry = ntslicej - pars["RAMPS"][j]["TSTART"] + 1
+        cube = np.zeros((ntry, nside, nside), dtype=np.float32)
+        for i in range(nside // dx):
+            xmin = dx * i
+            xmax = xmin + dx
+            cube[:, :, xmin:xmax] = get_median_cube(
+                [pars["RAMPS"][j]["FILE"]],
+                fileformat=pars["RAMPS"][j]["FORMAT"],
+                xmin=xmin,
+                xmax=xmax,
+                tstart=pars["RAMPS"][j]["TSTART"],
+                tend=ntslicej,
+            )
+        firstpassfluxes[j] = np.median(cube[1] - cube[0])
+        cut = np.clip(cube[1] - cube[0], 0, None) * slopecut
+        meansamples[j] = 1.0
+        for k in range(1, ntry - 1):
+            meansamples[j] += np.count_nonzero(cube[k + 1] - cube[k] > cut) / nside**2
+        del cube
+    w_alpha = float(pars.get("WEIGHT_ALPHA", 0.0))
+    w_beta = float(pars.get("WEIGHT_BETA", 0.0))
+    w = (
+        1.0 / (1.0 + w_alpha * meansamples * np.clip(firstpassfluxes, 0, None)) / meansamples**w_beta
+    ).astype(np.float32)
+
+    print("firstpassfluxes", firstpassfluxes)
+    print("meansamples", meansamples)
+    print("w", w)
+
     # loop over strips. optional to stop somewhere
     ncblock_use = ncblock
     if "STOP" in pars:
@@ -275,7 +309,11 @@ def build_linearity_file(infile):
             )
             for tt in range(np.shape(cube)[0]):
                 z = -1.0 + 2.0 * (cube[tt, :, :] - Smin) / (Smax - Smin)  # put in -1 .. +1
-                mask = np.where(np.abs(z) < 1, 1, 0)  # if outside the range, mask that pixel
+
+                # apply weights; the internal linear algebra is in float64
+                # if outside the range, mask that pixel
+                mask = np.where(np.abs(z) < 1, w[j], 0.0).astype(np.float64, copy=False)
+
                 u = np.zeros((p_order + 1, nside, dx))
                 for L in range(p_order + 1):
                     u[L, :, :] = eval_legendre(L, z)
@@ -291,10 +329,10 @@ def build_linearity_file(infile):
                 Amat[offset_j + 1, offset_j, :, :] += mask * tt
                 Amat[offset_j + 1, offset_j + 1, :, :] += mask
 
-        # check invertibility
-        D = np.abs(np.linalg.det(np.transpose(Amat[2:, 2:, :, :], axes=(2, 3, 0, 1))))
-        Dmed = np.median(D)
-        NearSingularMatrix = 1e-12 * Dmed > D
+        # check invertibility (log determinant to avoid underflow/overflow)
+        _, logD = np.linalg.slogdet(np.transpose(Amat[2:, 2:, :, :], axes=(2, 3, 0, 1)))
+        logDmed = np.median(logD)
+        NearSingularMatrix = np.log(1e-12) + logDmed > logD
         dq[:, xmin:xmax] |= np.where(NearSingularMatrix, 2**20, 0).astype(np.uint32)
 
         # to prevent instabilities, effectively pin the higher-order coefficients in the low signal cases
@@ -450,6 +488,11 @@ def build_linearity_file(infile):
                 "reftype": "LINEARITYLEGENDRE",
                 "telescope": "ROMAN",
                 "useafter": "!time/time-1.2.0 2020-01-01T00:00:00.000",
+            },
+            "processinfo": {
+                "weights": w,
+                "firstpassfluxes": firstpassfluxes,
+                "meansamples": meansamples,
             },
             "data": image_all[: p_order + 1, :, :],
             "pflat": pflat,

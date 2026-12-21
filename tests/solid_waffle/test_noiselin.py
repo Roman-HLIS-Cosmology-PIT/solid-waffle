@@ -298,13 +298,19 @@ def test_intlin(tmp_path):
         assert 2.0 < np.median(nf["AMP33"].data[1]) < 3.0
 
     # linearity test
-    for q in range(2):
+    for q in range(3):
         if q == 0:
             with open(tmp_path + "/linearity.json", "w") as fl:
                 fl.write(LINEARITY_JSON.replace(r"$TMPDIR", tmp_path))
             build_linearity_file(tmp_path + "/linearity.json")
-        else:
+        elif q == 1:
             build_linearity_file(json.loads(LINEARITY_JSON.replace(r"$TMPDIR", tmp_path)))
+        else:
+            build_linearity_file(
+                json.loads(LINEARITY_JSON.replace(r"$TMPDIR", tmp_path))
+                | {"WEIGHT_ALPHA": 0.001, "WEIGHT_BETA": 1.0}
+            )  # 0.001 is pretty extreme, but I'm doing this so we can see the changes in the fit
+
         with asdf.open(tmp_path + "/roman_wfi_linearitylegendre_DUMMY99999999_SCA06.asdf") as af, fits.open(
             tmp_path + "/roman_wfi_linearitylegendre_DUMMY99999999_SCA06.fits"
         ) as ff:
@@ -315,6 +321,25 @@ def test_intlin(tmp_path):
                 assert np.shape(af["roman"][leaf]) == (4096, 4096)
             assert np.shape(af["roman"]["data"]) == (6, 4096, 4096)
             assert np.shape(af["roman"]["ramperr"]) == (3, 4096, 4096)
+
+            # check modified weights
+            if q == 2:
+                pinfo = af["roman"]["processinfo"]
+                print(pinfo["weights"] + 0.0)
+                print(pinfo["firstpassfluxes"] + 0.0)
+                print(pinfo["meansamples"] + 0.0)
+                aref = np.array(
+                    [1.6565877e04, 1.8370801e04, 1.3255306e03, 5.7246033e01, 3.6653282e01, -3.2119486e00],
+                    dtype=np.float32,
+                )
+                assert np.all(
+                    np.abs(np.median(af["roman"]["data"], axis=(-2, -1)) - aref) < 0.05 * np.abs(aref) + 0.5
+                )
+                assert np.allclose(pinfo["firstpassfluxes"], np.array([2883, 314, 0]), atol=0.1)
+                assert np.allclose(
+                    pinfo["meansamples"], np.array([8.98334157, 8.98288828, 4.63121694]), atol=0.1
+                )
+                break
 
             # now all the tests of the output
             assert 33500 < np.median(af["roman"]["Smax"]) < 33650
@@ -370,6 +395,12 @@ def test_intlin(tmp_path):
                 "99999999_data_dark_003.fits",
                 "99999999_data_dark_004.fits",
             ]
+
+            # weighting information
+            pinfo = af["roman"]["processinfo"]
+            assert np.allclose(pinfo["weights"], np.ones(3))
+            assert np.allclose(pinfo["firstpassfluxes"], np.array([2883, 314, 0]), atol=0.1)
+            assert np.allclose(pinfo["meansamples"], np.array([8.98334157, 8.98288828, 4.63121694]), atol=0.1)
 
             # timestamps
             assert len(meta["mjd"]) == 3
