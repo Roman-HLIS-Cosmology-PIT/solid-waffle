@@ -23,6 +23,58 @@ from . import pyirc
 from .asdf_to_fits import origfile
 
 
+def solve_with_constraint(a, b, constraint=None):
+    """Solves a linear system with a constraint.
+
+    Parameters
+    ----------
+    a : np.array of float, shape (..., M, M)
+        Coefficient matrix; assumed to be symmetric.
+    b : np.array of float, shape (..., M, K)
+        Ordinate values.
+    constraint: np.array of float, shape (M, N), optional
+        Requires solution value x to be orthogonal to each of the N vectors
+        ``constraint[:, j]`` (for j=0..N-1).
+
+    Returns
+    -------
+    x : np.array of float, shape (..., M, K)
+        Solution to the M x M matrix equation::
+
+          x[*, :, i] = (a[*] + constraint constraint^T / epsilon)^{-1} b[*, :, i]
+
+        in the limit epsilon->0.
+
+    Notes
+    -----
+    This is equivalent to ``numpy.linalg.solve`` in the limit that there are no constraints.
+    """
+
+    x0 = np.linalg.solve(a, b)
+    if constraint is None:
+        return x0
+
+    # get all the shapes of things
+    ashape = np.shape(a)
+    prefix_shape = ashape[:-2]
+    M = ashape[-1]
+    # K = np.shape(b)[-1]  # <- we don't explicitly call K, but this is what it is
+    N = np.shape(constraint)[-1]
+
+    # use limit of Woodbury formula
+    # (A + U U^T/epsilon)^{-1} --> A^-1 - A^-1 U (U^T A^-1 U)^-1 U^T A^-1
+    u_broadcast = constraint.reshape((1,) * len(prefix_shape) + (M, N))
+    ainvu = np.linalg.solve(a, u_broadcast)  # shape prefix_shape + (M, N)
+    utainvu = np.swapaxes(ainvu, -2, -1) @ constraint  # shape prefix_shape + (N, N)
+
+    # w = U^T A^-1 x, shape prefix_shape + (N, K)
+    w = np.swapaxes(u_broadcast, -2, -1) @ x0
+
+    # g = U (U^T A^-1 U)^-1 U^T A^-1 x, shape prefix_shape + (M, K)
+    g = u_broadcast @ np.linalg.solve(utainvu, w)
+    return np.linalg.solve(a, b - g)
+
+
 def build_linearity_file(infile):
     """
     Main routine to build the linearity file.
