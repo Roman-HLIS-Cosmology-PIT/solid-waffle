@@ -260,7 +260,7 @@ There are also some *optional* fields:
 
 * ``WEIGHT_ALPHA``, ``WEIGHT_BETA``, and ``WEIGHT_GAMMA`` : These allow the ramp groups to be weighted according to the formula::
 
-    weight = 1.0 / (1.0 + WEIGHT_ALPHA*signalrange) / nsamples**WEIGHT_BETA / nrampsingroup**WEIGHT_GAMMA
+    weight = 1.0 / (1.0 + WEIGHT_ALPHA*signalrange) / nsamples**WEIGHT_BETA * nrampsingroup**WEIGHT_GAMMA
 
   where ``signalrange`` is the range of estimated linearized signal in DN; ``nsamples`` is the mean number of usable samples in that ramp; and ``nrampsingroup`` is the number of ramps contributing to that group. By default, these are all zero, corresponding to an unweighted fit.
 

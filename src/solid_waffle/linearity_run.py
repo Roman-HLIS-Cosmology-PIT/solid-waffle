@@ -223,7 +223,7 @@ def build_linearity_file(infile):
         1.0
         / (1.0 + w_alpha * meansamples * np.clip(firstpassfluxes, 0, None))
         / meansamples**w_beta
-        / n_ramps_this_grp**w_gamma
+        * n_ramps_this_grp**w_gamma
     ).astype(np.float32)
 
     print("firstpassfluxes", firstpassfluxes)
