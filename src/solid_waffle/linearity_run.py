@@ -391,12 +391,31 @@ def build_linearity_file(infile):
         for l_ in range(2, p_order + 1 + 2 * nramps):
             Amat[l_, l_, :, :] += np.where(NearSingularMatrix, 1e24, 0)
 
+        # implement flux ratio constraints if requested
+        constraint = None
+        if "FLUXRATIO" in pars:
+            # this is a list of lists. each component has: index of group1; index of group2;
+            # flux ratio grp1/grp2
+            nconstraint = len(pars["FLUXRATIO"])
+            # because we exclude the first 2 coefficients, "constraint" is shorter than Amat:
+            # we have p_order - 1 coefficients for the non-linearity of an order p_order polynomial
+            constraint = np.zeros((p_order - 1 + 2 * nramps, nconstraint))
+            gdark = use_dark if use_dark >= 0 else nramps + use_dark  # -1 maps to nramps-1
+            for k in range(nconstraint):
+                g1 = int(pars["FLUXRATIO"][k][0])
+                g2 = int(pars["FLUXRATIO"][k][1])
+                r = float(pars["FLUXRATIO"][k][2])
+                constraint[p_order - 1 + 2 * g1, k] = -1.0 / np.hypot(1.0, r)
+                constraint[p_order - 1 + 2 * g2, k] = r / np.hypot(1.0, r)
+                constraint[p_order - 1 + 2 * gdark, k] = (1.0 - r) / np.hypot(1.0, r)
+
         # now get the coefficients assuming we start with 0, 1
         coef = np.zeros((p_order + 1, nside, dx))
         coef[1, :, :] = 1.0
-        v = -np.linalg.solve(
+        v = -solve_with_constraint(
             np.transpose(Amat[2:, 2:, :, :], axes=(2, 3, 0, 1)),
             np.transpose(Amat[1, 2:, :, :], axes=(1, 2, 0))[..., None],
+            constraint=constraint,
         )[..., 0]  # extra axis for NumPy 2 compatibility
         coef[2:, :, :] = np.transpose(v[:, :, : p_order - 1], axes=(2, 0, 1))
 

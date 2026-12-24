@@ -216,8 +216,7 @@ def run_noise(arglist, verbose=False):
         ymax = ymin + nside // nband
         for k in range(nfile):
             if verbose:
-                print("CDS band", j, "file", k)
-                sys.stdout.flush()
+                print("CDS band", j, "file", k, flush=True)
             for kb in range(nstep):
                 bandData[k, kb, :, :] = (
                     pyirc.load_segment(
@@ -243,8 +242,7 @@ def run_noise(arglist, verbose=False):
         ymax = ymin + nside // nband
         for k in range(nfile):
             if verbose:
-                print("TN band", j, "file", k)
-                sys.stdout.flush()
+                print("TN band", j, "file", k, flush=True)
             for kb in range(tnoiseframe):
                 bandData[k, :, :] = bandData[k, :, :] + (
                     pyirc.load_segment(filelist[k], fileformat, [0, nside, ymin, ymax], [t_init + kb], False)
@@ -302,8 +300,7 @@ def run_noise(arglist, verbose=False):
             np.mean(bandPowerDiff) / (N // nch) / 2.0
         )  # divide by length; then by 2 to get per sample
         if verbose:
-            print("band", j, ": ACN =", acnband[j], "DN**2")
-            sys.stdout.flush()
+            print("band", j, ": ACN =", acnband[j], "DN**2", flush=True)
         del bandData
     acnnoise = np.median(acnband) * nfile2 / (nfile2 - 1.0)
     acnnoise = 0 if acnnoise < 0 else np.sqrt(acnnoise)
@@ -327,8 +324,7 @@ def run_noise(arglist, verbose=False):
     PS = np.zeros((nband + extra_power_spectra, slength))
     for j in range(nband + extra_power_spectra):
         if verbose:
-            print("1/f, band", j)
-            sys.stdout.flush()
+            print("1/f, band", j, flush=True)
         bandData = np.zeros((nfile2, nstep, nside, nside // nband))
         if j < nband:
             xmin = j * nside // nband
@@ -399,7 +395,7 @@ def run_noise(arglist, verbose=False):
         del mySeries
 
     if verbose:
-        for i in range(1024):
+        for i in range(512):
             print(f"{i:6d} {PS[nband,i]:11.5E} {np.median(PS[:nband,i])-PS[nband,i]:12.5E}")
 
     ncut = N
@@ -446,8 +442,7 @@ def run_noise(arglist, verbose=False):
         print(np.shape(cdsFL))
     for k in range(nfile):
         if verbose:
-            print("build CDS ", k)
-            sys.stdout.flush()
+            print("build CDS ", k, flush=True)
         cdsFL[k, :, :] = pyirc.load_segment(
             filelist[k], fileformat, [0, nside, 0, nside], [t_init], False
         ).astype(np.float32) - pyirc.load_segment(
