@@ -258,11 +258,19 @@ The fields include:
 
 There are also some *optional* fields:
 
-* ``WEIGHT_ALPHA`` and ``WEIGHT_BETA`` : These allow the ramp groups to be weighted according to the formula::
+* ``WEIGHT_ALPHA``, ``WEIGHT_BETA``, and ``WEIGHT_GAMMA`` : These allow the ramp groups to be weighted according to the formula::
 
-    weight = 1.0 / (1.0 + WEIGHT_ALPHA*signalrange) / nsamples**WEIGHT_BETA
+    weight = 1.0 / (1.0 + WEIGHT_ALPHA*signalrange) / nsamples**WEIGHT_BETA / nrampsingroup**WEIGHT_GAMMA
 
-  where ``signalrange`` is the range of estimated linearized signal in DN, and ``nsamples`` is the mean number of usable samples in that ramp. By default, both ``WEIGHT_ALPHA`` and ``WEIGHT_BETA`` are zero, corresponding to an unweighted fit.
+  where ``signalrange`` is the range of estimated linearized signal in DN; ``nsamples`` is the mean number of usable samples in that ramp; and ``nrampsingroup`` is the number of ramps contributing to that group. By default, these are all zero, corresponding to an unweighted fit.
+
+* ``FLUXRATIO`` : This allows the ratios of fluxes to be forced to a fixed value. This is a list of lists: for example,
+  ``"FLUXRATIO": [[1, 0, 0.125]]`` is a single constraint that forces the ratio of the flat field fluxes to be flux(grp1)/flux(grp0)=0.125.
+  It is possible to have several such constraints, e.g., ``"FLUXRATIO": [[1, 0, 0.125], [3, 2, 0.5]]`` enforces 2 constraints. It is not allowed for the constraints to be redundant: for example, it would be illegal to write::
+
+    "FLUXRATIO": [[1, 0, 0.125], [2, 1, 2.0], [2, 0, 0.25]]  # don't do this
+
+  By default, the flux in each pixel in each group of flats is a free parameter.
 
 Outputs
 -------

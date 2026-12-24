@@ -217,8 +217,13 @@ def build_linearity_file(infile):
         del cube
     w_alpha = float(pars.get("WEIGHT_ALPHA", 0.0))
     w_beta = float(pars.get("WEIGHT_BETA", 0.0))
+    w_gamma = float(pars.get("WEIGHT_GAMMA", 0.0))
+    n_ramps_this_grp = np.array([pars["RAMPS"][j]["NRAMP"] for j in range(nramps)])
     w = (
-        1.0 / (1.0 + w_alpha * meansamples * np.clip(firstpassfluxes, 0, None)) / meansamples**w_beta
+        1.0
+        / (1.0 + w_alpha * meansamples * np.clip(firstpassfluxes, 0, None))
+        / meansamples**w_beta
+        / n_ramps_this_grp**w_gamma
     ).astype(np.float32)
 
     print("firstpassfluxes", firstpassfluxes)
