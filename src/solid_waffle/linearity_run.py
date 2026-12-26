@@ -340,8 +340,9 @@ def build_linearity_file(infile):
             Smax = np.maximum(Smax, image_all[p_order + 2, :, xmin:xmax] + float(pars["NEGATIVEPAD"]))
 
         # clip
-        Smin = np.clip(Smin, 0, 65534)
-        Smax = np.clip(Smax, 0, 65534)  # <-- update to avoid accepting 65535 as unsaturated
+        clip = pars.get("EDGECLIP", 512)
+        Smin = np.clip(Smin, clip, 65534 - clip)
+        Smax = np.clip(Smax, clip, 65534 - clip)  # <-- update to avoid accepting 65535 as unsaturated
         # pad to avoid singularities
         Smin -= 0.5
         Smax += 0.5
