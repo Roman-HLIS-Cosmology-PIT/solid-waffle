@@ -130,8 +130,6 @@ def _process_strip(
     # now get the median cubes
     # also need to get the Smin and Smax
     for j in range(nramps):
-        print("Strip", i, "files -->", j, ntslice[j], flists[j])
-        sys.stdout.flush()
         cube = get_median_cube(
             flists[j],
             fileformat=pars["RAMPS"][j]["FORMAT"],
@@ -141,7 +139,6 @@ def _process_strip(
             tend=ntslice[j],
             sign=sign,
         )
-        print(np.median(cube, axis=(1, 2)))
         Smin_ = np.amin(cube, axis=0)
         Smax_ = np.amax(cube, axis=0)
 
@@ -162,8 +159,6 @@ def _process_strip(
         else:
             Smin = np.minimum(Smin, Smin_)
             Smax = np.maximum(Smax, Smax_)
-        print("   Smin deciles:", [np.round(np.percentile(Smin, 10 * ip), 1) for ip in range(1, 10)])
-        print("   Smax deciles:", [np.round(np.percentile(Smax, 10 * ip), 1) for ip in range(1, 10)])
 
     # set some more quality flags
     LowSignalRange = np.abs(Smax - Smin) < 1024
@@ -299,8 +294,6 @@ def _process_strip(
     err = err / slope  # also need to re-scale the fit error - this is now in linearized DN
     err2 = err2 / slope[None, :, :]  # also need to re-scale the fit error - this is now in linearized DN
 
-    print("   err deciles:", [np.round(np.percentile(err, 10 * ip), 1) for ip in range(1, 10)])
-
     # get the P-flat fields
     for j in range(nramps):
         pflat_strip[j] = (v[:, :, p_order - 1 + 2 * j] / slope / tframe).astype(np.float32)
@@ -380,7 +373,6 @@ def build_linearity_file(infile):
     sign = -1
     if "SIGN" in pars:
         sign = int(pars["SIGN"])
-    print("Ramp direction:", sign)
 
     # we'll use a lot of these
     p_order = int(pars["P_ORDER"])
@@ -480,10 +472,6 @@ def build_linearity_file(infile):
         * n_ramps_this_grp**w_gamma
     ).astype(np.float32)
 
-    print("firstpassfluxes", firstpassfluxes)
-    print("meansamples", meansamples)
-    print("w", w)
-
     # loop over strips. optional to stop somewhere
     ncblock_use = ncblock
     if "STOP" in pars:
@@ -503,8 +491,7 @@ def build_linearity_file(infile):
             stamp = int(m.group(2))
             body = m.group(3)
         else:
-            print("Match failed.")
-            exit()
+            raise ValueError(f"Match failed: {pars["RAMPS"][j]["FILE"]}")
         filelist = []
         for k in range(pars["RAMPS"][j]["NRAMP"]):
             thisname = prefix + f"/{stamp:d}" + body + "_{:03d}.fits".format(k + pars["RAMPS"][j]["START"])
@@ -560,7 +547,7 @@ def build_linearity_file(infile):
             bias_strip=bias_all[:, :dx],
         )
 
-    with ProcessPoolExecutor(max_workers=pars.get("N_WORKERS_LINEARITY", None)) as ex:
+    with ProcessPoolExecutor(max_workers=pars.get("N_WORKERS_LINEARITY", 1)) as ex:
         futures = [
             ex.submit(
                 _process_strip,
@@ -584,6 +571,7 @@ def build_linearity_file(infile):
 
         for fut in futures:
             i, xmin, xmax, dq_strip, pflat_strip, coef, Smin, Smax, err, err2 = fut.result()
+            print("Strip", i, "complete", flush=True)
             dq[:, xmin:xmax] |= dq_strip
             pflat[:, :, xmin:xmax] = pflat_strip
             image_all[: p_order + 1, :, xmin:xmax] = coef
@@ -627,10 +615,6 @@ def build_linearity_file(infile):
     if use_dark is not None:
         dark = pflat[use_dark, :, :]
         pflat = pflat - dark[None, :, :]
-
-    # quality flag information
-    for j in range(32):
-        print(f"flag {j:2d}, count {np.count_nonzero(dq&(2**j)):7d}")
 
     fits.HDUList([Im, fits.ImageHDU(pflat, name="PFLAT")]).writeto(
         pars["OUTPUT"][:-5] + ".fits", overwrite=True

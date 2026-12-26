@@ -48,7 +48,8 @@ LINEARITY_JSON = """{
   {
     "FILE": "$TMPDIR/noiseprop.fits"
   },
-"NEGATIVEPAD": 500
+"NEGATIVEPAD": 500,
+"N_WORKERS_LINEARITY": 2
 }
 """
 
