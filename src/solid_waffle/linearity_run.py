@@ -75,6 +75,45 @@ def solve_with_constraint(a, b, constraint=None):
     return np.linalg.solve(a, b - g)
 
 
+def get_median_cube(flist, fileformat=None, xmin=None, xmax=None, tstart=None, tend=None, sign=1):
+    """Get the median of a bunch of ramps.
+
+    Parameters
+    ----------
+    flist : list of str
+        The list of files to use.
+    fileformat : int
+        The solid-waffle file format to use.
+    xmin, xmax : int
+        The column range to extract from the file.
+    tstart, tend : int
+        The first and last frames (inclusive) to extract.
+    sign : int, optional
+        Ramp going up (+1) or down (-1).
+
+    Returns
+    -------
+    np.array of float
+        The median data cube, shape (nside, `xmax` - `xmin`, `tend` - `tstart` + 1).
+
+    Notes
+    -----
+    Most of the named arguments are required to avoid a runtime error.
+    """
+
+    nside = pyirc.get_nside(fileformat)
+    dx = xmax - xmin
+    cube = np.zeros((tend - tstart + 1, nside, dx))
+    for t in range(tstart, tend + 1):
+        temp = np.zeros((nside, dx, len(flist)), dtype=np.float32)
+        for k in range(len(flist)):
+            temp[:, :, k] = pyirc.load_segment(flist[k], fileformat, [xmin, xmax, 0, nside], [t], False)
+        cube[t - tstart, :, :] = np.median(temp, axis=-1)
+    if sign > 0:
+        cube = 65535 - cube  # flip to upward-going ramp
+    return cube
+
+
 def build_linearity_file(infile):
     """
     Main routine to build the linearity file.
@@ -136,20 +175,6 @@ def build_linearity_file(infile):
         slopecut = float(pars["SLOPECUT"])
 
     # definition for getting cube
-    def get_median_cube(flist, fileformat=None, xmin=None, xmax=None, tstart=None, tend=None):
-        # the flist is a list of files
-        # tstart and tend are slices in Fortran convention
-        # all the named arguments are required
-
-        cube = np.zeros((tend - tstart + 1, nside, dx))
-        for t in range(tstart, tend + 1):
-            temp = np.zeros((nside, dx, len(flist)), dtype=np.float32)
-            for k in range(len(flist)):
-                temp[:, :, k] = pyirc.load_segment(flist[k], fileformat, [xmin, xmax, 0, nside], [t], False)
-            cube[t - tstart, :, :] = np.median(temp, axis=-1)
-        if sign > 0:
-            cube = 65535 - cube  # flip to upward-going ramp
-        return cube
 
     # output image cube:
     # 1st axis is Legendre polymonial coefficients, order 0..p_order
@@ -208,6 +233,7 @@ def build_linearity_file(infile):
                 xmax=xmax,
                 tstart=pars["RAMPS"][j]["TSTART"],
                 tend=ntslicej,
+                sign=sign,
             )
         firstpassfluxes[j] = np.median(cube[1] - cube[0])
         cut = np.clip(cube[1] - cube[0], 0, None) * slopecut
@@ -238,58 +264,56 @@ def build_linearity_file(infile):
     mjds = []
     leds = []
     fluxes = []
+
+    # get file names: flists is going to be a list of lists
+    flists = []
+    ntslice = np.zeros((nramps,), dtype=np.int16)
+    for j in range(nramps):
+        m = re.search(r"^(.+)/(\d\d\d\d\d\d\d\d)([^/]+)\_(\d+).fits", pars["RAMPS"][j]["FILE"])
+        if m:
+            prefix = m.group(1)
+            stamp = int(m.group(2))
+            body = m.group(3)
+        else:
+            print("Match failed.")
+            exit()
+        filelist = []
+        for k in range(pars["RAMPS"][j]["NRAMP"]):
+            thisname = prefix + f"/{stamp:d}" + body + "_{:03d}.fits".format(k + pars["RAMPS"][j]["START"])
+            filelist.append(thisname)
+        flists.append(filelist)
+        ntslice[j] = pyirc.get_num_slices(pars["RAMPS"][j]["FORMAT"], filelist[0])
+
+        # now get the same but for the *original* files
+        source_files_this_ramp = []
+        mjds_this_ramp = []
+        for k in range(len(filelist)):
+            source_files_this_ramp.append(origfile(filelist[k]))
+            with fits.open(filelist[k]) as f:
+                try:
+                    x = Time(f[0].header["T_START"], format="isot", scale="utc").mjd
+                    mjds_this_ramp.append(x)
+                except KeyError:
+                    mjds_this_ramp.append(np.nan)
+
+                # get RCS information
+                led = f[0].header.get("RCS_LED", -1)
+                led = -1 if str(led).strip() == "None" else int(led)
+
+                flux = float(f[0].header.get("RCS_CTS", -1))
+                if k == 0:
+                    leds.append(led)
+                    fluxes.append(flux)
+                else:
+                    if led != leds[-1] or np.abs(flux - fluxes[-1]) > 0.5:
+                        raise ValueError(f"inconsistent leds or fluxes in group {j}")
+
+        source_files.append(source_files_this_ramp)
+        mjds.append(mjds_this_ramp)
+
     for i in range(ncblock_use):
         xmin = dx * i
         xmax = xmin + dx
-
-        # get file names: flists is going to be a list of lists
-        flists = []
-        ntslice = np.zeros((nramps,), dtype=np.int16)
-        for j in range(nramps):
-            m = re.search(r"^(.+)/(\d\d\d\d\d\d\d\d)([^/]+)\_(\d+).fits", pars["RAMPS"][j]["FILE"])
-            if m:
-                prefix = m.group(1)
-                stamp = int(m.group(2))
-                body = m.group(3)
-            else:
-                print("Match failed.")
-                exit()
-            filelist = []
-            for k in range(pars["RAMPS"][j]["NRAMP"]):
-                thisname = (
-                    prefix + f"/{stamp:d}" + body + "_{:03d}.fits".format(k + pars["RAMPS"][j]["START"])
-                )
-                filelist.append(thisname)
-            flists.append(filelist)
-            ntslice[j] = pyirc.get_num_slices(pars["RAMPS"][j]["FORMAT"], filelist[0])
-
-            # now get the same but for the *original* files
-            if i == 0:
-                source_files_this_ramp = []
-                mjds_this_ramp = []
-                for k in range(len(filelist)):
-                    source_files_this_ramp.append(origfile(filelist[k]))
-                    with fits.open(filelist[k]) as f:
-                        try:
-                            x = Time(f[0].header["T_START"], format="isot", scale="utc").mjd
-                            mjds_this_ramp.append(x)
-                        except KeyError:
-                            mjds_this_ramp.append(np.nan)
-
-                        # get RCS information
-                        led = f[0].header.get("RCS_LED", -1)
-                        led = -1 if str(led).strip() == "None" else int(led)
-
-                        flux = float(f[0].header.get("RCS_CTS", -1))
-                        if k == 0:
-                            leds.append(led)
-                            fluxes.append(flux)
-                        else:
-                            if led != leds[-1] or np.abs(flux - fluxes[-1]) > 0.5:
-                                raise ValueError(f"inconsistent leds or fluxes in group {j}")
-
-                source_files.append(source_files_this_ramp)
-                mjds.append(mjds_this_ramp)
 
         # now get the median cubes
         # also need to get the Smin and Smax
@@ -303,6 +327,7 @@ def build_linearity_file(infile):
                 xmax=xmax,
                 tstart=pars["RAMPS"][j]["TSTART"],
                 tend=ntslice[j],
+                sign=sign,
             )
             print(np.median(cube, axis=(1, 2)))
             Smin_ = np.amin(cube, axis=0)
@@ -312,7 +337,6 @@ def build_linearity_file(infile):
             halfframe = (np.shape(cube)[0] + 1) // 2
             diff = (cube[halfframe, :, :] - cube[0, :, :]) / halfframe
             for k in range(np.shape(cube)[0] - 2, p_order, -1):
-                # diff = (Smax_-Smin_)/(np.shape(cube)[0]-1) # <-- old criterion
                 if sign > 0:
                     cuthere = cube[k + 1, :, :] - cube[k - 1, :, :] < 2 * slopecut * diff
                     Smax_ = np.where(cuthere, cube[k, :, :], Smax_)
@@ -376,12 +400,13 @@ def build_linearity_file(infile):
                 for L in range(p_order + 1):
                     u[L, :, :] = eval_legendre(L, z)
                 for L in range(p_order + 1):
+                    mu = mask * u[L, :, :]
                     for Lp in range(p_order + 1):
-                        Amat[L, Lp, :, :] += mask * u[L, :, :] * u[Lp, :, :]
-                    Amat[offset_j, L, :, :] -= mask * u[L, :, :] * tt
-                    Amat[L, offset_j, :, :] -= mask * u[L, :, :] * tt
-                    Amat[offset_j + 1, L, :, :] -= mask * u[L, :, :]
-                    Amat[L, offset_j + 1, :, :] -= mask * u[L, :, :]
+                        Amat[L, Lp, :, :] += mu * u[Lp, :, :]
+                    Amat[offset_j, L, :, :] -= mu * tt
+                    Amat[L, offset_j, :, :] -= mu * tt
+                    Amat[offset_j + 1, L, :, :] -= mu
+                    Amat[L, offset_j + 1, :, :] -= mu
                 Amat[offset_j, offset_j, :, :] += mask * tt**2
                 Amat[offset_j, offset_j + 1, :, :] += mask * tt
                 Amat[offset_j + 1, offset_j, :, :] += mask * tt
