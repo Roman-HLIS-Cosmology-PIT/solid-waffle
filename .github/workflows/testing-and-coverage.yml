@@ -34,6 +34,10 @@ jobs:
         pip install -e .[dev,psf]
         if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
     - name: Coverage of suprocess functions
+      if: matrix.python-version == '3.13'
+      run: |
+        echo "SW_ICE_CODECOV_TEST=1" >> $GITHUB_ENV
+    - name: Coverage of suprocess functions
       if: matrix.python-version == '3.14'
       run: |
         echo "ROMANIMPREPROCESS_CODECOV_TEST=1" >> $GITHUB_ENV
