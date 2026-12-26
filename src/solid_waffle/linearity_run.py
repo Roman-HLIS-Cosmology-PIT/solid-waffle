@@ -9,8 +9,10 @@ build_linearity_file
 """
 
 import json
+import os
 import re
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 
 import asdf
@@ -112,6 +114,232 @@ def get_median_cube(flist, fileformat=None, xmin=None, xmax=None, tstart=None, t
     if sign > 0:
         cube = 65535 - cube  # flip to upward-going ramp
     return cube
+
+
+def _process_strip(
+    i, *, dx, nside, nramps, p_order, slopecut, sign, tframe, use_dark, w, pars, flists, ntslice, bias_strip
+):
+    """Parallelization function for building linearity data."""
+
+    dq_strip = np.zeros((nside, dx), dtype=np.uint32)
+    pflat_strip = np.zeros((nramps, nside, dx), dtype=np.float32)
+
+    xmin = dx * i
+    xmax = xmin + dx
+
+    # now get the median cubes
+    # also need to get the Smin and Smax
+    for j in range(nramps):
+        print("Strip", i, "files -->", j, ntslice[j], flists[j])
+        sys.stdout.flush()
+        cube = get_median_cube(
+            flists[j],
+            fileformat=pars["RAMPS"][j]["FORMAT"],
+            xmin=xmin,
+            xmax=xmax,
+            tstart=pars["RAMPS"][j]["TSTART"],
+            tend=ntslice[j],
+            sign=sign,
+        )
+        print(np.median(cube, axis=(1, 2)))
+        Smin_ = np.amin(cube, axis=0)
+        Smax_ = np.amax(cube, axis=0)
+
+        # mask later parts of the ramp if they saturate
+        halfframe = (np.shape(cube)[0] + 1) // 2
+        diff = (cube[halfframe, :, :] - cube[0, :, :]) / halfframe
+        for k in range(np.shape(cube)[0] - 2, p_order, -1):
+            if sign > 0:
+                cuthere = cube[k + 1, :, :] - cube[k - 1, :, :] < 2 * slopecut * diff
+                Smax_ = np.where(cuthere, cube[k, :, :], Smax_)
+            else:
+                cuthere = cube[k + 1, :, :] - cube[k - 1, :, :] > 2 * slopecut * diff
+                Smin_ = np.where(cuthere, cube[k, :, :], Smin_)
+
+        if j == 0:
+            Smin = Smin_
+            Smax = Smax_
+        else:
+            Smin = np.minimum(Smin, Smin_)
+            Smax = np.maximum(Smax, Smax_)
+        print("   Smin deciles:", [np.round(np.percentile(Smin, 10 * ip), 1) for ip in range(1, 10)])
+        print("   Smax deciles:", [np.round(np.percentile(Smax, 10 * ip), 1) for ip in range(1, 10)])
+
+    # set some more quality flags
+    LowSignalRange = np.abs(Smax - Smin) < 1024
+    dq_strip |= np.where(LowSignalRange, 2**20, 0).astype(np.uint32)
+
+    # now extend range to cover the bias level
+    if sign > 0:
+        Smin = np.minimum(Smin, bias_strip - float(pars["NEGATIVEPAD"]))
+    else:
+        Smax = np.maximum(Smax, bias_strip + float(pars["NEGATIVEPAD"]))
+
+    # clip
+    clip = pars.get("EDGECLIP", 512)
+    Smin = np.clip(Smin, clip, 65534 - clip)
+    Smax = np.clip(Smax, clip, 65534 - clip)  # <-- update to avoid accepting 65535 as unsaturated
+    # pad to avoid singularities
+    Smin -= 0.5
+    Smax += 0.5
+
+    # now get the coefficients in the cost function
+    # cost = sum [phi(S) - a f(S) - c]^2
+    # where f(S) = timestamp
+    # phi(S) = sum_L=0^p g_L P_L(z)
+    # where z = S rescaled into -1 .. +1, z = (S-16383.5)/32768.
+    # so for each pixel, there is a (p+1+2*nramps) x (p+1+2*nramps) matrix
+    Amat = np.zeros((p_order + 1 + 2 * nramps, p_order + 1 + 2 * nramps, nside, dx))
+    # build matrices
+    for j in range(nramps):
+        offset_j = p_order + 1 + 2 * j  # starting index for this ramp
+        cube = get_median_cube(
+            flists[j],
+            fileformat=pars["RAMPS"][j]["FORMAT"],
+            xmin=xmin,
+            xmax=xmax,
+            tstart=pars["RAMPS"][j]["TSTART"],
+            tend=ntslice[j],
+        )
+        for tt in range(np.shape(cube)[0]):
+            z = -1.0 + 2.0 * (cube[tt, :, :] - Smin) / (Smax - Smin)  # put in -1 .. +1
+
+            # apply weights; the internal linear algebra is in float64
+            # if outside the range, mask that pixel
+            mask = np.where(np.abs(z) < 1, w[j], 0.0).astype(np.float64, copy=False)
+
+            u = np.zeros((p_order + 1, nside, dx))
+            for L in range(p_order + 1):
+                u[L, :, :] = eval_legendre(L, z)
+            for L in range(p_order + 1):
+                mu = mask * u[L, :, :]
+                for Lp in range(p_order + 1):
+                    Amat[L, Lp, :, :] += mu * u[Lp, :, :]
+                Amat[offset_j, L, :, :] -= mu * tt
+                Amat[L, offset_j, :, :] -= mu * tt
+                Amat[offset_j + 1, L, :, :] -= mu
+                Amat[L, offset_j + 1, :, :] -= mu
+            Amat[offset_j, offset_j, :, :] += mask * tt**2
+            Amat[offset_j, offset_j + 1, :, :] += mask * tt
+            Amat[offset_j + 1, offset_j, :, :] += mask * tt
+            Amat[offset_j + 1, offset_j + 1, :, :] += mask
+
+    # check invertibility (log determinant to avoid underflow/overflow)
+    _, logD = np.linalg.slogdet(np.transpose(Amat[2:, 2:, :, :], axes=(2, 3, 0, 1)))
+    logDmed = np.median(logD)
+    NearSingularMatrix = np.log(1e-12) + logDmed > logD
+    dq_strip |= np.where(NearSingularMatrix, 2**20, 0).astype(np.uint32)
+
+    # to prevent instabilities, effectively pin the higher-order coefficients in the low signal cases
+    for l_ in range(2, p_order + 1 + 2 * nramps):
+        Amat[l_, l_, :, :] += np.where(NearSingularMatrix, 1e24, 0)
+
+    # implement flux ratio constraints if requested
+    constraint = None
+    if "FLUXRATIO" in pars:
+        # this is a list of lists. each component has: index of group1; index of group2;
+        # flux ratio grp1/grp2
+        nconstraint = len(pars["FLUXRATIO"])
+        # because we exclude the first 2 coefficients, "constraint" is shorter than Amat:
+        # we have p_order - 1 coefficients for the non-linearity of an order p_order polynomial
+        constraint = np.zeros((p_order - 1 + 2 * nramps, nconstraint))
+        gdark = use_dark if use_dark >= 0 else nramps + use_dark  # -1 maps to nramps-1
+        for k in range(nconstraint):
+            g1 = int(pars["FLUXRATIO"][k][0])
+            g2 = int(pars["FLUXRATIO"][k][1])
+            r = float(pars["FLUXRATIO"][k][2])
+            constraint[p_order - 1 + 2 * g1, k] = -1.0 / np.hypot(1.0, r)
+            constraint[p_order - 1 + 2 * g2, k] = r / np.hypot(1.0, r)
+            constraint[p_order - 1 + 2 * gdark, k] = (1.0 - r) / np.hypot(1.0, r)
+
+    # now get the coefficients assuming we start with 0, 1
+    coef = np.zeros((p_order + 1, nside, dx))
+    coef[1, :, :] = 1.0
+    v = -solve_with_constraint(
+        np.transpose(Amat[2:, 2:, :, :], axes=(2, 3, 0, 1)),
+        np.transpose(Amat[1, 2:, :, :], axes=(1, 2, 0))[..., None],
+        constraint=constraint,
+    )[..., 0]  # extra axis for NumPy 2 compatibility
+    coef[2:, :, :] = np.transpose(v[:, :, : p_order - 1], axes=(2, 0, 1))
+
+    # get linearization error
+    err = np.zeros((nside, dx))
+    err2 = np.zeros((nramps, nside, dx))
+    for j in range(nramps):
+        cube = get_median_cube(
+            flists[j],
+            fileformat=pars["RAMPS"][j]["FORMAT"],
+            xmin=xmin,
+            xmax=xmax,
+            tstart=pars["RAMPS"][j]["TSTART"],
+            tend=ntslice[j],
+        )
+        for tt in range(np.shape(cube)[0]):
+            z = -1.0 + 2.0 * (cube[tt, :, :] - Smin) / (Smax - Smin)  # put in -1 .. +1
+            pred = np.copy(z)
+            for L in range(2, p_order + 1):
+                pred += v[:, :, L - 2] * eval_legendre(L, z)
+            this_err = pred - (v[:, :, p_order - 1 + 2 * j] * tt + v[:, :, p_order + 2 * j])
+            this_err = np.where(np.abs(z) < 1, this_err, 0.0)
+            err = np.maximum(err, np.abs(this_err))
+            err2[j, :, :] = np.maximum(err2[j, :, :], np.abs(this_err))
+
+    # now do the rescaling to slope 1 at the bias point
+    zbias = (bias_strip - Smin) / (Smax - Smin) * 2.0 - 1.0  # z value at the bias
+    slope = np.zeros((nside, dx))
+    for L in range(1, p_order + 1):
+        # this is to get dP_L(z)/dz, which is equal to sum_{L'<L, L-L' odd} (2L'+1) P_L'(z)
+        dPl = np.zeros((nside, dx))
+        for Lp in range((L - 1) % 2, L, 2):
+            dPl += (2 * Lp + 1) * eval_legendre(Lp, zbias)
+        slope += coef[L, :, :] * dPl
+        del dPl
+    slope *= 2.0 / (Smax - Smin)  # this is dz/dS
+    coef = coef / slope[None, :, :]
+    err = err / slope  # also need to re-scale the fit error - this is now in linearized DN
+    err2 = err2 / slope[None, :, :]  # also need to re-scale the fit error - this is now in linearized DN
+
+    print("   err deciles:", [np.round(np.percentile(err, 10 * ip), 1) for ip in range(1, 10)])
+
+    # get the P-flat fields
+    for j in range(nramps):
+        pflat_strip[j] = (v[:, :, p_order - 1 + 2 * j] / slope / tframe).astype(np.float32)
+
+    del slope
+
+    # and now the intercept
+    icpt = np.zeros((nside, dx))
+    for L in range(1, p_order + 1):
+        icpt += coef[L, :, :] * eval_legendre(L, zbias)
+    coef[0, :, :] = -icpt
+    del icpt
+
+    # monotonicity checks
+    nzstep = 512  # number of grid points to check monotonicity
+    for zstep in range(nzstep + 1):
+        z = -1.0 + 2 * zstep / nzstep
+        Sprime = np.zeros((nside, dx))
+        for L in range(1, p_order + 1):
+            # this is to get dP_L(z)/dz, which is equal to sum_{L'<L, L-L' odd} (2L'+1) P_L'(z)
+            dPl = np.zeros((nside, dx))
+            for Lp in range((L - 1) % 2, L, 2):
+                dPl += (2 * Lp + 1) * eval_legendre(Lp, z)
+            Sprime += coef[L, :, :] * dPl
+            del dPl
+        dq_strip |= np.where(Sprime <= 0, 2**20, 0).astype(np.uint32)
+
+    return (
+        i,
+        xmin,
+        xmax,
+        dq_strip,
+        pflat_strip,
+        coef,
+        Smin,
+        Smax,
+        err,
+        err2,
+    )
 
 
 def build_linearity_file(infile):
@@ -311,219 +539,58 @@ def build_linearity_file(infile):
         source_files.append(source_files_this_ramp)
         mjds.append(mjds_this_ramp)
 
-    for i in range(ncblock_use):
-        xmin = dx * i
-        xmax = xmin + dx
+    bias_all = image_all[p_order + 2]
 
-        # now get the median cubes
-        # also need to get the Smin and Smax
-        for j in range(nramps):
-            print("Strip", i, "files -->", j, ntslice[j], flists[j])
-            sys.stdout.flush()
-            cube = get_median_cube(
-                flists[j],
-                fileformat=pars["RAMPS"][j]["FORMAT"],
-                xmin=xmin,
-                xmax=xmax,
-                tstart=pars["RAMPS"][j]["TSTART"],
-                tend=ntslice[j],
+    # this part is just for coverage testing, won't be used in production
+    if os.getenv("ROMANIMPREPROCESS_CODECOV_TEST", 0):
+        _process_strip(
+            0,
+            dx=dx,
+            nside=nside,
+            nramps=nramps,
+            p_order=p_order,
+            slopecut=slopecut,
+            sign=sign,
+            tframe=tframe,
+            use_dark=use_dark,
+            w=w,
+            pars=pars,
+            flists=flists,
+            ntslice=ntslice,
+            bias_strip=bias_all[:, :dx],
+        )
+
+    with ProcessPoolExecutor(max_workers=pars.get("N_WORKERS_LINEARITY", None)) as ex:
+        futures = [
+            ex.submit(
+                _process_strip,
+                i,
+                dx=dx,
+                nside=nside,
+                nramps=nramps,
+                p_order=p_order,
+                slopecut=slopecut,
                 sign=sign,
+                tframe=tframe,
+                use_dark=use_dark,
+                w=w,
+                pars=pars,
+                flists=flists,
+                ntslice=ntslice,
+                bias_strip=bias_all[:, dx * i : dx * (i + 1)],
             )
-            print(np.median(cube, axis=(1, 2)))
-            Smin_ = np.amin(cube, axis=0)
-            Smax_ = np.amax(cube, axis=0)
+            for i in range(ncblock_use)
+        ]
 
-            # mask later parts of the ramp if they saturate
-            halfframe = (np.shape(cube)[0] + 1) // 2
-            diff = (cube[halfframe, :, :] - cube[0, :, :]) / halfframe
-            for k in range(np.shape(cube)[0] - 2, p_order, -1):
-                if sign > 0:
-                    cuthere = cube[k + 1, :, :] - cube[k - 1, :, :] < 2 * slopecut * diff
-                    Smax_ = np.where(cuthere, cube[k, :, :], Smax_)
-                else:
-                    cuthere = cube[k + 1, :, :] - cube[k - 1, :, :] > 2 * slopecut * diff
-                    Smin_ = np.where(cuthere, cube[k, :, :], Smin_)
-
-            if j == 0:
-                Smin = Smin_
-                Smax = Smax_
-            else:
-                Smin = np.minimum(Smin, Smin_)
-                Smax = np.maximum(Smax, Smax_)
-            print("   Smin deciles:", [np.round(np.percentile(Smin, 10 * ip), 1) for ip in range(1, 10)])
-            print("   Smax deciles:", [np.round(np.percentile(Smax, 10 * ip), 1) for ip in range(1, 10)])
-
-        # set some more quality flags
-        LowSignalRange = np.abs(Smax - Smin) < 1024
-        dq[:, xmin:xmax] |= np.where(LowSignalRange, 2**20, 0).astype(np.uint32)
-
-        # now extend range to cover the bias level
-        if sign > 0:
-            Smin = np.minimum(Smin, image_all[p_order + 2, :, xmin:xmax] - float(pars["NEGATIVEPAD"]))
-        else:
-            Smax = np.maximum(Smax, image_all[p_order + 2, :, xmin:xmax] + float(pars["NEGATIVEPAD"]))
-
-        # clip
-        clip = pars.get("EDGECLIP", 512)
-        Smin = np.clip(Smin, clip, 65534 - clip)
-        Smax = np.clip(Smax, clip, 65534 - clip)  # <-- update to avoid accepting 65535 as unsaturated
-        # pad to avoid singularities
-        Smin -= 0.5
-        Smax += 0.5
-
-        # now get the coefficients in the cost function
-        # cost = sum [phi(S) - a f(S) - c]^2
-        # where f(S) = timestamp
-        # phi(S) = sum_L=0^p g_L P_L(z)
-        # where z = S rescaled into -1 .. +1, z = (S-16383.5)/32768.
-        # so for each pixel, there is a (p+1+2*nramps) x (p+1+2*nramps) matrix
-        Amat = np.zeros((p_order + 1 + 2 * nramps, p_order + 1 + 2 * nramps, nside, dx))
-        # build matrices
-        for j in range(nramps):
-            offset_j = p_order + 1 + 2 * j  # starting index for this ramp
-            cube = get_median_cube(
-                flists[j],
-                fileformat=pars["RAMPS"][j]["FORMAT"],
-                xmin=xmin,
-                xmax=xmax,
-                tstart=pars["RAMPS"][j]["TSTART"],
-                tend=ntslice[j],
-            )
-            for tt in range(np.shape(cube)[0]):
-                z = -1.0 + 2.0 * (cube[tt, :, :] - Smin) / (Smax - Smin)  # put in -1 .. +1
-
-                # apply weights; the internal linear algebra is in float64
-                # if outside the range, mask that pixel
-                mask = np.where(np.abs(z) < 1, w[j], 0.0).astype(np.float64, copy=False)
-
-                u = np.zeros((p_order + 1, nside, dx))
-                for L in range(p_order + 1):
-                    u[L, :, :] = eval_legendre(L, z)
-                for L in range(p_order + 1):
-                    mu = mask * u[L, :, :]
-                    for Lp in range(p_order + 1):
-                        Amat[L, Lp, :, :] += mu * u[Lp, :, :]
-                    Amat[offset_j, L, :, :] -= mu * tt
-                    Amat[L, offset_j, :, :] -= mu * tt
-                    Amat[offset_j + 1, L, :, :] -= mu
-                    Amat[L, offset_j + 1, :, :] -= mu
-                Amat[offset_j, offset_j, :, :] += mask * tt**2
-                Amat[offset_j, offset_j + 1, :, :] += mask * tt
-                Amat[offset_j + 1, offset_j, :, :] += mask * tt
-                Amat[offset_j + 1, offset_j + 1, :, :] += mask
-
-        # check invertibility (log determinant to avoid underflow/overflow)
-        _, logD = np.linalg.slogdet(np.transpose(Amat[2:, 2:, :, :], axes=(2, 3, 0, 1)))
-        logDmed = np.median(logD)
-        NearSingularMatrix = np.log(1e-12) + logDmed > logD
-        dq[:, xmin:xmax] |= np.where(NearSingularMatrix, 2**20, 0).astype(np.uint32)
-
-        # to prevent instabilities, effectively pin the higher-order coefficients in the low signal cases
-        for l_ in range(2, p_order + 1 + 2 * nramps):
-            Amat[l_, l_, :, :] += np.where(NearSingularMatrix, 1e24, 0)
-
-        # implement flux ratio constraints if requested
-        constraint = None
-        if "FLUXRATIO" in pars:
-            # this is a list of lists. each component has: index of group1; index of group2;
-            # flux ratio grp1/grp2
-            nconstraint = len(pars["FLUXRATIO"])
-            # because we exclude the first 2 coefficients, "constraint" is shorter than Amat:
-            # we have p_order - 1 coefficients for the non-linearity of an order p_order polynomial
-            constraint = np.zeros((p_order - 1 + 2 * nramps, nconstraint))
-            gdark = use_dark if use_dark >= 0 else nramps + use_dark  # -1 maps to nramps-1
-            for k in range(nconstraint):
-                g1 = int(pars["FLUXRATIO"][k][0])
-                g2 = int(pars["FLUXRATIO"][k][1])
-                r = float(pars["FLUXRATIO"][k][2])
-                constraint[p_order - 1 + 2 * g1, k] = -1.0 / np.hypot(1.0, r)
-                constraint[p_order - 1 + 2 * g2, k] = r / np.hypot(1.0, r)
-                constraint[p_order - 1 + 2 * gdark, k] = (1.0 - r) / np.hypot(1.0, r)
-
-        # now get the coefficients assuming we start with 0, 1
-        coef = np.zeros((p_order + 1, nside, dx))
-        coef[1, :, :] = 1.0
-        v = -solve_with_constraint(
-            np.transpose(Amat[2:, 2:, :, :], axes=(2, 3, 0, 1)),
-            np.transpose(Amat[1, 2:, :, :], axes=(1, 2, 0))[..., None],
-            constraint=constraint,
-        )[..., 0]  # extra axis for NumPy 2 compatibility
-        coef[2:, :, :] = np.transpose(v[:, :, : p_order - 1], axes=(2, 0, 1))
-
-        # get linearization error
-        err = np.zeros((nside, dx))
-        err2 = np.zeros((nramps, nside, dx))
-        for j in range(nramps):
-            cube = get_median_cube(
-                flists[j],
-                fileformat=pars["RAMPS"][j]["FORMAT"],
-                xmin=xmin,
-                xmax=xmax,
-                tstart=pars["RAMPS"][j]["TSTART"],
-                tend=ntslice[j],
-            )
-            for tt in range(np.shape(cube)[0]):
-                z = -1.0 + 2.0 * (cube[tt, :, :] - Smin) / (Smax - Smin)  # put in -1 .. +1
-                pred = np.copy(z)
-                for L in range(2, p_order + 1):
-                    pred += v[:, :, L - 2] * eval_legendre(L, z)
-                this_err = pred - (v[:, :, p_order - 1 + 2 * j] * tt + v[:, :, p_order + 2 * j])
-                this_err = np.where(np.abs(z) < 1, this_err, 0.0)
-                err = np.maximum(err, np.abs(this_err))
-                err2[j, :, :] = np.maximum(err2[j, :, :], np.abs(this_err))
-
-        # now do the rescaling to slope 1 at the bias point
-        zbias = (image_all[p_order + 2, :, xmin:xmax] - Smin) / (
-            Smax - Smin
-        ) * 2.0 - 1.0  # z value at the bias
-        slope = np.zeros((nside, dx))
-        for L in range(1, p_order + 1):
-            # this is to get dP_L(z)/dz, which is equal to sum_{L'<L, L-L' odd} (2L'+1) P_L'(z)
-            dPl = np.zeros((nside, dx))
-            for Lp in range((L - 1) % 2, L, 2):
-                dPl += (2 * Lp + 1) * eval_legendre(Lp, zbias)
-            slope += coef[L, :, :] * dPl
-            del dPl
-        slope *= 2.0 / (Smax - Smin)  # this is dz/dS
-        coef = coef / slope[None, :, :]
-        err = err / slope  # also need to re-scale the fit error - this is now in linearized DN
-        err2 = err2 / slope[None, :, :]  # also need to re-scale the fit error - this is now in linearized DN
-
-        print("   err deciles:", [np.round(np.percentile(err, 10 * ip), 1) for ip in range(1, 10)])
-
-        # get the P-flat fields
-        for j in range(nramps):
-            pflat[j, :, xmin:xmax] = (v[:, :, p_order - 1 + 2 * j] / slope / tframe).astype(np.float32)
-
-        del slope
-
-        # and now the intercept
-        icpt = np.zeros((nside, dx))
-        for L in range(1, p_order + 1):
-            icpt += coef[L, :, :] * eval_legendre(L, zbias)
-        coef[0, :, :] = -icpt
-        del icpt
-
-        # monotonicity checks
-        nzstep = 512  # number of grid points to check monotonicity
-        for zstep in range(nzstep + 1):
-            z = -1.0 + 2 * zstep / nzstep
-            Sprime = np.zeros((nside, dx))
-            for L in range(1, p_order + 1):
-                # this is to get dP_L(z)/dz, which is equal to sum_{L'<L, L-L' odd} (2L'+1) P_L'(z)
-                dPl = np.zeros((nside, dx))
-                for Lp in range((L - 1) % 2, L, 2):
-                    dPl += (2 * Lp + 1) * eval_legendre(Lp, z)
-                Sprime += coef[L, :, :] * dPl
-                del dPl
-            dq[:, xmin:xmax] |= np.where(Sprime <= 0, 2**20, 0).astype(np.uint32)
-
-        image_all[: p_order + 1, :, xmin:xmax] = coef
-        image_all[p_order + 1, :, xmin:xmax] = Smin
-        image_all[p_order + 3, :, xmin:xmax] = Smax
-        image_all[p_order + 4, :, xmin:xmax] = err
-
-        err_cube[:, :, xmin:xmax] = np.clip(np.round(err2), 0, 65535).astype(np.uint16)
+        for fut in futures:
+            i, xmin, xmax, dq_strip, pflat_strip, coef, Smin, Smax, err, err2 = fut.result()
+            dq[:, xmin:xmax] |= dq_strip
+            pflat[:, :, xmin:xmax] = pflat_strip
+            image_all[: p_order + 1, :, xmin:xmax] = coef
+            image_all[p_order + 1, :, xmin:xmax] = Smin
+            image_all[p_order + 3, :, xmin:xmax] = Smax
+            image_all[p_order + 4, :, xmin:xmax] = err
+            err_cube[:, :, xmin:xmax] = np.clip(np.round(err2), 0, 65535).astype(np.uint16)
 
     # 4D or 3D to 2D projection, displaying lots of strips left to right for visualization
     # (not actually needed in the final script)
