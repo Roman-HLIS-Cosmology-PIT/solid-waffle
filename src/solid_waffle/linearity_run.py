@@ -370,7 +370,7 @@ def build_linearity_file(infile):
 
     # get sizes of things
     nside = pyirc.get_nside(pars["RAMPS"][0]["FORMAT"])
-    ncblock = 32  # split into blocks to speed things up -- must be a power of 2
+    ncblock = 64  # split into blocks to speed things up -- must be a power of 2
     dx = nside // ncblock
     nramps = len(pars["RAMPS"])
 
