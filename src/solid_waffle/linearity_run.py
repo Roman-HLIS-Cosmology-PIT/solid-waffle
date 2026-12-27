@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import warnings
 from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 
@@ -77,7 +78,9 @@ def solve_with_constraint(a, b, constraint=None):
     return np.linalg.solve(a, b - g)
 
 
-def get_median_cube(flist, fileformat=None, xmin=None, xmax=None, tstart=None, tend=None, sign=1):
+def get_median_cube(
+    flist, fileformat=None, xmin=None, xmax=None, tstart=None, tend=None, sign=1, cutpars=None
+):
     """Get the median of a bunch of ramps.
 
     Parameters
@@ -92,6 +95,8 @@ def get_median_cube(flist, fileformat=None, xmin=None, xmax=None, tstart=None, t
         The first and last frames (inclusive) to extract.
     sign : int, optional
         Ramp going up (+1) or down (-1).
+    cutpars : dict, optional
+        Not used, present for signature consistency.
 
     Returns
     -------
@@ -157,7 +162,7 @@ def get_clipmean_cube(
     ok = np.ones((nside, dx, len(flist)), dtype=bool)
     if cutpars is None:
         cutpars = {}
-    cutpars |= {"reset": 30, "read": 10, "g": 1.4, "nsig": 6.0}
+    cutpars |= {"reset": 30, "read": 12, "g": 1.4, "nsig": 6.0}
     for t in range(tstart, tend + 1):
         temp = np.zeros((nside, dx, len(flist)), dtype=np.float32)
         for k in range(len(flist)):
@@ -166,7 +171,7 @@ def get_clipmean_cube(
             med = np.median(temp, axis=-1)
             temp2 = np.zeros((nside, dx, len(flist)), dtype=np.float16)
             for k in range(len(flist)):
-                temp[:, :, k] = (
+                temp2[:, :, k] = (
                     pyirc.load_segment(flist[k], fileformat, [xmin, xmax, 0, nside], [tstart + 1], False)
                     - temp[:, :, k]
                 )
@@ -175,9 +180,9 @@ def get_clipmean_cube(
             ok &= (
                 np.abs(temp - med[..., None])
                 <= cutpars["nsig"]
-                * np.sqrt(np.clip(d, 0, None) / np.float16(cutpars["g"]) + np.float16(cutpars["reset"] ** 2))[
-                    ..., None
-                ]
+                * np.sqrt(
+                    np.clip(-d, 0, None) / np.float16(cutpars["g"]) + np.float16(cutpars["reset"] ** 2)
+                )[..., None]
             )
             del med
         else:
@@ -186,21 +191,40 @@ def get_clipmean_cube(
             ok &= (
                 np.abs(temp - med[..., None])
                 <= cutpars["nsig"]
-                * np.sqrt(np.clip(med, 0, None) / cutpars["g"] + cutpars["read"] ** 2)[..., None]
+                * np.sqrt(np.clip(-med, 0, None) / cutpars["g"] + cutpars["read"] ** 2)[..., None]
             )
             temp += cube3[t - 1 - tstart, :, :, None]
             del med
-        cube3[t - tstart] = np.nanmean(np.where(ok, temp, np.nan), axis=-1)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Mean of empty slice", category=RuntimeWarning)
+            cube3[t - tstart] = np.nanmean(np.where(ok, temp, np.nan), axis=-1)
         cube3[t - tstart] = np.where(
             np.isfinite(cube3[t - tstart]), cube3[t - tstart], np.median(temp, axis=-1)
         )
         del temp
 
+    if sign > 0:
+        cube3 = 65535 - cube3  # flip to upward-going ramp
     return cube3
 
 
 def _process_strip(
-    i, *, dx, nside, nramps, p_order, slopecut, sign, tframe, use_dark, w, pars, flists, ntslice, bias_strip
+    i,
+    *,
+    dx,
+    nside,
+    nramps,
+    p_order,
+    slopecut,
+    sign,
+    tframe,
+    use_dark,
+    w,
+    pars,
+    flists,
+    ntslice,
+    bias_strip,
+    cutpars,
 ):
     """Parallelization function for building linearity data."""
 
@@ -210,10 +234,13 @@ def _process_strip(
     xmin = dx * i
     xmax = xmin + dx
 
+    # median or clipped mean?
+    fcn = get_median_cube if int(cutpars.get("MEDIAN", 1)) else get_clipmean_cube
+
     # now get the median cubes
     # also need to get the Smin and Smax
     for j in range(nramps):
-        cube = get_median_cube(
+        cube = fcn(
             flists[j],
             fileformat=pars["RAMPS"][j]["FORMAT"],
             xmin=xmin,
@@ -221,6 +248,7 @@ def _process_strip(
             tstart=pars["RAMPS"][j]["TSTART"],
             tend=ntslice[j],
             sign=sign,
+            cutpars=cutpars,
         )
         Smin_ = np.amin(cube, axis=0)
         Smax_ = np.amax(cube, axis=0)
@@ -273,13 +301,14 @@ def _process_strip(
     # build matrices
     for j in range(nramps):
         offset_j = p_order + 1 + 2 * j  # starting index for this ramp
-        cube = get_median_cube(
+        cube = fcn(
             flists[j],
             fileformat=pars["RAMPS"][j]["FORMAT"],
             xmin=xmin,
             xmax=xmax,
             tstart=pars["RAMPS"][j]["TSTART"],
             tend=ntslice[j],
+            cutpars=cutpars,
         )
         for tt in range(np.shape(cube)[0]):
             z = -1.0 + 2.0 * (cube[tt, :, :] - Smin) / (Smax - Smin)  # put in -1 .. +1
@@ -451,6 +480,9 @@ def build_linearity_file(infile):
         pars = infile
         script = json.dumps(pars)
 
+    # clipping parameters
+    cutpars = pars.get("CLIPPING", {})
+
     # get sizes of things
     nside = pyirc.get_nside(pars["RAMPS"][0]["FORMAT"])
     ncblock = 64  # split into blocks to speed things up -- must be a power of 2
@@ -618,7 +650,7 @@ def build_linearity_file(infile):
     bias_all = image_all[p_order + 2]
 
     # this part is just for coverage testing, won't be used in production
-    if os.getenv("ROMANIMPREPROCESS_CODECOV_TEST", 0):
+    if os.getenv("SOLIDWAFFLE_CODECOV_TEST", 0):
         _process_strip(
             0,
             dx=dx,
@@ -634,6 +666,7 @@ def build_linearity_file(infile):
             flists=flists,
             ntslice=ntslice,
             bias_strip=bias_all[:, :dx],
+            cutpars=cutpars,
         )
 
     with ProcessPoolExecutor(max_workers=pars.get("N_WORKERS_LINEARITY", 1)) as ex:
@@ -654,6 +687,7 @@ def build_linearity_file(infile):
                 flists=flists,
                 ntslice=ntslice,
                 bias_strip=bias_all[:, dx * i : dx * (i + 1)],
+                cutpars=cutpars,
             )
             for i in range(ncblock_use)
         ]

@@ -10,7 +10,7 @@ from astropy.io import fits
 from numpy.random import RandomState
 from scipy.optimize import curve_fit
 from solid_waffle.histograms import main as hist_main
-from solid_waffle.linearity_run import build_linearity_file
+from solid_waffle.linearity_run import build_linearity_file, get_clipmean_cube, get_median_cube
 from solid_waffle.noise_run import run_noise
 
 LINEARITY_JSON = """{
@@ -297,6 +297,15 @@ def test_intlin(tmp_path):
         assert 0.45 < nf["AMP33"].header["M_PINK"] < 0.75
         assert nf["AMP33"].header["RU_PINK"] < 0.3
         assert 2.0 < np.median(nf["AMP33"].data[1]) < 3.0
+
+    # cubes
+    flist_hi = [tmp_path + f"/99999999_data_hiflat_{i:03d}.fits" for i in range(1, 4)]
+    cube1 = get_clipmean_cube(flist_hi, fileformat=6, xmin=512, xmax=768, tstart=2, tend=10, sign=1)
+    cube2 = get_median_cube(flist_hi, fileformat=6, xmin=512, xmax=768, tstart=2, tend=10, sign=1)
+    assert 22600 < np.median(cube1[4]) < 22700
+    assert 22600 < np.median(cube2[4]) < 22700
+    assert 0.25 < np.abs(np.median(cube1[4]) - np.median(cube2[4])) < 4.25
+    assert 34 < np.percentile(cube2 - cube1, 75) - np.percentile(cube2 - cube1, 25) < 37
 
     # linearity test
     for q in range(4):
