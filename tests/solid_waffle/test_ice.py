@@ -413,7 +413,7 @@ def test_icefit(tmp_path):
     # Run icefit (remember it needs a rotation key)
     with open(f"{path}/fit.yaml") as f:
         cfg = yaml.safe_load(f)
-    if os.environ.get("SW_ICE_CODECOV_TEST", 0) > 0:
+    if int(os.environ.get("SW_ICE_CODECOV_TEST", 0)) > 0:
         with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}), pytest.warns(
             RuntimeWarning, match=r"divide by zero encountered in divide"
         ), pytest.warns(RuntimeWarning, match=r"invalid value encountered in divide"):
