@@ -436,7 +436,7 @@ def test_icefit(tmp_path):
             f"OUTPUT: {path}/ice_out.fits\n"
             f"IWL: [2.2, 0.4, 46]\n"
             f"ICE_T: [0.0, 0.3, 7]\n"
-            f"MAX_WORKERS: 2\n"
+            f"MAX_WORKERS: 4\n"
             f"REGPAR: 0.1\n"
             f"T_RESET:\n"
             f"  - 8.5\n"
