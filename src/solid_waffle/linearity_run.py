@@ -116,6 +116,89 @@ def get_median_cube(flist, fileformat=None, xmin=None, xmax=None, tstart=None, t
     return cube
 
 
+def get_clipmean_cube(
+    flist, fileformat=None, xmin=None, xmax=None, tstart=None, tend=None, sign=1, cutpars=None
+):
+    """Get the clipped mean of a bunch of ramps.
+
+    Parameters
+    ----------
+    flist : list of str
+        The list of files to use.
+    fileformat : int
+        The solid-waffle file format to use.
+    xmin, xmax : int
+        The column range to extract from the file.
+    tstart, tend : int
+        The first and last frames (inclusive) to extract.
+    sign : int, optional
+        Ramp going up (+1) or down (-1).
+    cutpars : dict, optional
+        Parameters for cutting the outliers. If provided, may contain:
+
+        - reset : the reset noise in DN
+        - read : the read noise in DN
+        - g : the gain in e/DN
+        - nsig : the number of sigmas at which to clip
+
+    Returns
+    -------
+    np.array of float
+        The clipped mean data cube, shape (nside, `xmax` - `xmin`, `tend` - `tstart` + 1).
+
+    Notes
+    -----
+    Most of the named arguments are required to avoid a runtime error.
+    """
+
+    nside = pyirc.get_nside(fileformat)
+    dx = xmax - xmin
+    cube3 = np.zeros((tend - tstart + 1, nside, dx), dtype=np.float32)
+    ok = np.ones((nside, dx, len(flist)), dtype=bool)
+    if cutpars is None:
+        cutpars = {}
+    cutpars |= {"reset": 30, "read": 10, "g": 1.4, "nsig": 6.0}
+    for t in range(tstart, tend + 1):
+        temp = np.zeros((nside, dx, len(flist)), dtype=np.float32)
+        for k in range(len(flist)):
+            temp[:, :, k] = pyirc.load_segment(flist[k], fileformat, [xmin, xmax, 0, nside], [t], False)
+        if t == tstart:
+            med = np.median(temp, axis=-1)
+            temp2 = np.zeros((nside, dx, len(flist)), dtype=np.float16)
+            for k in range(len(flist)):
+                temp[:, :, k] = (
+                    pyirc.load_segment(flist[k], fileformat, [xmin, xmax, 0, nside], [tstart + 1], False)
+                    - temp[:, :, k]
+                )
+            d = np.median(temp2, axis=-1)
+            del temp2
+            ok &= (
+                np.abs(temp - med[..., None])
+                <= cutpars["nsig"]
+                * np.sqrt(np.clip(d, 0, None) / np.float16(cutpars["g"]) + np.float16(cutpars["reset"] ** 2))[
+                    ..., None
+                ]
+            )
+            del med
+        else:
+            temp -= cube3[t - 1 - tstart, :, :, None]
+            med = np.median(temp, axis=-1)
+            ok &= (
+                np.abs(temp - med[..., None])
+                <= cutpars["nsig"]
+                * np.sqrt(np.clip(med, 0, None) / cutpars["g"] + cutpars["read"] ** 2)[..., None]
+            )
+            temp += cube3[t - 1 - tstart, :, :, None]
+            del med
+        cube3[t - tstart] = np.nanmean(np.where(ok, temp, np.nan), axis=-1)
+        cube3[t - tstart] = np.where(
+            np.isfinite(cube3[t - tstart]), cube3[t - tstart], np.median(temp, axis=-1)
+        )
+        del temp
+
+    return cube3
+
+
 def _process_strip(
     i, *, dx, nside, nramps, p_order, slopecut, sign, tframe, use_dark, w, pars, flists, ntslice, bias_strip
 ):
