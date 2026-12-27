@@ -40,7 +40,7 @@ jobs:
     - name: Coverage of suprocess functions
       if: matrix.python-version == '3.14'
       run: |
-        echo "ROMANIMPREPROCESS_CODECOV_TEST=1" >> $GITHUB_ENV
+        echo "SOLIDWAFFLE_CODECOV_TEST=1" >> $GITHUB_ENV
     - name: Run unit tests with pytest
       run: |
         python -m pytest --cov=solid_waffle --cov-report=xml
