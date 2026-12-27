@@ -152,6 +152,7 @@ def _process_strip(
             else:
                 cuthere = cube[k + 1, :, :] - cube[k - 1, :, :] > 2 * slopecut * diff
                 Smin_ = np.where(cuthere, cube[k, :, :], Smin_)
+        del diff
 
         if j == 0:
             Smin = Smin_
@@ -159,6 +160,7 @@ def _process_strip(
         else:
             Smin = np.minimum(Smin, Smin_)
             Smax = np.maximum(Smax, Smax_)
+        del Smin_, Smax_
 
     # set some more quality flags
     LowSignalRange = np.abs(Smax - Smin) < 1024
@@ -214,10 +216,13 @@ def _process_strip(
                 Amat[L, offset_j, :, :] -= mu * tt
                 Amat[offset_j + 1, L, :, :] -= mu
                 Amat[L, offset_j + 1, :, :] -= mu
+            del mu
             Amat[offset_j, offset_j, :, :] += mask * tt**2
             Amat[offset_j, offset_j + 1, :, :] += mask * tt
             Amat[offset_j + 1, offset_j, :, :] += mask * tt
             Amat[offset_j + 1, offset_j + 1, :, :] += mask
+            del mask
+        del cube
 
     # check invertibility (log determinant to avoid underflow/overflow)
     _, logD = np.linalg.slogdet(np.transpose(Amat[2:, 2:, :, :], axes=(2, 3, 0, 1)))
@@ -255,6 +260,7 @@ def _process_strip(
         np.transpose(Amat[1, 2:, :, :], axes=(1, 2, 0))[..., None],
         constraint=constraint,
     )[..., 0]  # extra axis for NumPy 2 compatibility
+    del Amat
     coef[2:, :, :] = np.transpose(v[:, :, : p_order - 1], axes=(2, 0, 1))
 
     # get linearization error

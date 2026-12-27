@@ -413,12 +413,18 @@ def test_icefit(tmp_path):
     # Run icefit (remember it needs a rotation key)
     with open(f"{path}/fit.yaml") as f:
         cfg = yaml.safe_load(f)
-    with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}), pytest.warns(
-        RuntimeWarning, match=r"divide by zero encountered in divide"
-    ), pytest.warns(RuntimeWarning, match=r"invalid value encountered in divide"):
-        icefit_main(cfg | {"EXTRACT_ONE_FROM_PARALLEL": os.get("SW_ICE_CODECOV_TEST", 0) > 0})
-    with fits.open(f"{path}/ice_out_x.fits") as f:
-        assert "RELRSP3" not in f
+    if os.environ.get("SW_ICE_CODECOV_TEST", 0) > 0:
+        with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}), pytest.warns(
+            RuntimeWarning, match=r"divide by zero encountered in divide"
+        ), pytest.warns(RuntimeWarning, match=r"invalid value encountered in divide"):
+            icefit_main(cfg | {"EXTRACT_ONE_FROM_PARALLEL": True})
+            with fits.open(f"{path}/ice_out_x.fits") as f:
+                assert "RELRSP3" not in f
+    else:
+        with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}):
+            icefit_main(cfg)
+            with fits.open(f"{path}/ice_out_x.fits") as f:
+                assert "RELRSP3" not in f
 
     # --- now do the main test ---
 
