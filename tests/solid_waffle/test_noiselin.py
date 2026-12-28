@@ -458,7 +458,15 @@ def test_intlin(tmp_path):
             assert ff[0].header["SLICE011"][:7] == "quality"
             assert np.allclose(af["roman"]["pflat"], ff["PFLAT"].data, rtol=1.0e-6)
 
-    # test exceptions
+    # test linearity exceptions
+    with pytest.raises(ValueError):
+        build_linearity_file(
+            json.loads(
+                LINEARITY_JSON.replace(r"$TMPDIR", tmp_path).replace(r"noiseprop.fits", r"noiseprop.xlsx")
+            )
+        )
+
+    # test noise exceptions
     with pytest.raises(ValueError):
         run_noise(
             {

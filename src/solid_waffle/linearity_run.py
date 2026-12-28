@@ -469,6 +469,122 @@ def build_linearity_file(infile):
     -------
     None
 
+    Notes
+    -----
+    The configuration is a JSON file. An example configuration file (explanation below) would be:
+
+    .. code-block:: json
+
+        {
+        "SCA": 1,
+        "RAMPS": [
+        {
+          "FORMAT": 1,
+          "FILE": "indata/99999999_SCA01_Flat001_001.fits",
+          "START": 1,
+          "NRAMP": 5,
+          "TSTART": 2
+        },
+        {
+          "FORMAT": 1,
+          "FILE": "indata/99999999_SCA01_Flat005_001.fits",
+          "START": 1,
+          "NRAMP": 10,
+          "TSTART": 2
+        },
+        {
+          "FORMAT": 1,
+          "FILE": "indata/99999999_SCA01_Noise_001.fits",
+          "START": 1,
+          "NRAMP": 20,
+          "TSTART": 2
+        }
+        ],
+        "DARK": -1,
+        "TFRAME": 3.16247,
+        "P_ORDER": 12,
+        "OUTPUT": "01/roman_wfi_linearitylegendre_COM261227A_SCA01.asdf",
+        "SIGN": 1,
+        "SLOPECUT": 0.5,
+        "WEIGHT_ALPHA": 0.0001,
+        "WEIGHT_BETA": 1.0,
+        "WEIGHT_GAMMA": 0.0,
+        "N_WORKERS_LINEARITY": 2,
+        "CLIPPING": {"MEDIAN": 0},
+        "BIAS":
+          {
+            "FILE": "01/roman_wfi_dark_COM261218_SCA01.asdf",
+            "PATH": ["roman", "data"],
+            "SLICE": 1
+          },
+        "NEGATIVEPAD": 500,
+        "EDGECLIP": 512
+        }
+
+    Let's take this apart:
+
+    - ``"SCA": 1`` : This indicates that the file is for detector WFI01.
+
+    - ``"RAMPS:`` : This is a list of groups of files.  Each list is of the form:
+
+      .. code-block:: json
+
+        {
+          "FORMAT": 1,
+          "FILE": "indata/99999999_SCA01_Flat001_001.fits",
+          "START": 1,
+          "NRAMP": 5,
+          "TSTART": 2
+        }
+
+      indicating that the file is of format 1 (in solid-waffle convention) and then the files are of the
+      form ``indata/99999999_SCA01_Flat001_*.fits``. The exposures start with number 1 (``"START": 1``) and
+      continues for 5 exposures (``"NRAMP": 5``). The "ending" exposure number is ``START + NRAMP - 1``.
+
+      The first frame that we start with is given by ``"TSTART": 2``. This is Fortran-indexed, so in the
+      ASDF->FITS converted Roman flight files, this is the first resultant following the reference read
+      (which is the first read after reset for Roman's MA tables).
+
+      You may have as many file groups as you have space to store the resulting data.
+
+    - ``"DARK": -1`` : Which of the file groups is taken to be the darks (use -1 for the last one since
+      this is Python-indexed).
+
+    - ``"TFRAME": 3.16247`` : The frame time in seconds.
+
+    - ``"P_ORDER": 12`` : The polynomial order to use for the linearity fit.
+
+    - ``"OUTPUT": "01/roman_wfi_linearitylegendre_COM261227A_SCA01.asdf"`` : Where to write the output file.
+
+    - ``"SIGN": 1`` : Whether the ramp goes up (1) or down (-1). This is related to the ADC polarity and is
+      1 for Roman flight files.
+
+    - ``"SLOPECUT": 0.5`` : How much the signal(time) curve rolls over before we call the ramp saturated.
+      (Defaults to 0.25 if not provided.)
+
+    - ``"WEIGHT_ALPHA": 0.0001, "WEIGHT_BETA": 1.0, "WEIGHT_GAMMA": 0.0`` : Optional parameters for
+      weighting the various groups. The formula is::
+
+          w = 1.0 / (1.0 + w_alpha * fluence) / meansamples**w_beta * n_ramps_this_grp**w_gamma
+
+      in terms of the estimated fluence (in DN); the mean number of good samples; and the number of ramps
+      in the group.
+
+    - ``"N_WORKERS_LINEARITY": 2`` : If provided, parallelizes the loop over detector subregions and uses
+      this number of workers.
+
+    - ``"CLIPPING": {"MEDIAN": 0}`` : Clipping parameters. The ``MEDIAN`` keyword is either 0 (use
+      clipped mean) or 1 (use median) for filtering the ramp. Additional keywords to control the clipping
+      are allowed.
+
+    - ``"BIAS":`` : The bias information. The bias is extracted from the indicated ``FILE`` and the
+      given path through the ASDF tree, and the indicated slice (so here: ``tree["roman"]["data"][1, ...]``).
+
+    - ``"NEGATIVEPAD": 500`` : How far to go below the reference level (in DN).
+
+    - ``"EDGECLIP": 512`` : How far in DN to step back from the boundaries of the ADC. In this case, the
+      fit range is clipped at 512 ... 65535-512=65021 DN. Optional; 512 is the default.
+
     """
 
     # get the parameters for this run
