@@ -176,8 +176,16 @@ class Config:
         Time slices for visible BFE analysis.
     copy_ir_bfe : bool
         Assume IR BFE applies to visible? (May improve S/N.)
+    vis_ir_sub : bool
+        Subtract the IR residual (measured - predicted correlations of the IR flats, in the
+        visible time stamps, matched to each visible window by the charge collected) from the
+        visible correlations.
+    vis_mean_phi_only : bool
+        Skip the per-super-pixel fit of (omega, Cxx, Cxy, Cyy) to Phi, and only fit the mean Phi
+        kernel.
     vis_out_data : np.array
-        The visible characterization data, shape = (`ny`, `nx`, 56)
+        The visible characterization data, shape = (`ny`, `nx`, 56), or (`ny`, `nx`, 58)
+        if `vis_ir_sub` is set.
     vis_col : dict
         Column mapping for the visible characterization.
     vtpe: bool
@@ -203,6 +211,8 @@ class Config:
       Hot pixel analysis.
     hotpix_plots
       Makes the hot pixel plots.
+    vis_window_current
+      Current in each super-pixel over the visible time stamps.
     compute_vis_quantities
       Computations for the visible light characterization.
     vis_plots
@@ -275,6 +285,8 @@ class Config:
         if self.visible_run:
             bfepar.vis = True
             self.copy_ir_bfe = False
+            self.vis_ir_sub = False
+            self.vis_mean_phi_only = False
         self.bfepar = bfepar
 
         # Separate parameters for visible BFE?
@@ -389,6 +401,14 @@ class Config:
                 m = re.search(r"^COPYIRBFE", line)
                 if m:
                     self.copy_ir_bfe = True
+
+                m = re.search(r"^VISIRSUB", line)
+                if m:
+                    self.vis_ir_sub = True
+
+                m = re.search(r"^VISMEANPHI", line)
+                if m:
+                    self.vis_mean_phi_only = True
 
             # Time slices
             m = re.search(r"^TIME:\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)", line)
@@ -1865,6 +1885,71 @@ class Config:
         fits.HDUList([phdu, thdu]).writeto(self.outstem + "_vtpe.fits", overwrite=True)
         return self.outstem + "_vtpe.fits"
 
+    def vis_window_current(self, filelist):
+        """
+        Current in each super-pixel over the visible time stamps (``ts_vis`` through ``te_vis``).
+
+        This is the "alt2" method: the polynomial fit to the ramp gives the signal from ``ts_vis``
+        to ``te_vis``, and the current is solved iteratively including the classical non-linearity.
+        It requires that ``full_info`` has already been filled from the IR characterization.
+
+        Parameters
+        ----------
+        filelist : list of str
+            The flat field files to use (``vislightfiles`` for the visible current, or ``lightfiles``
+            for the IR current in the same frames).
+
+        Returns
+        -------
+        Ie_out : np.array
+            The current in e per frame, shape = (`ny`, `nx`).
+        good : np.array
+            1 if the current could be computed, 0 otherwise; shape = (`ny`, `nx`).
+
+        """
+
+        Ie_out = np.zeros((self.ny, self.nx))
+        good = np.zeros((self.ny, self.nx))
+
+        nlcubeX, nlfitX, nlderX, pcoefX = pyirc.gen_nl_cube(
+            filelist,
+            self.formatpars,
+            [self.basicpar.reset_frame, self.ts_vis, self.te_vis],
+            [self.ny, self.nx],
+            self.full_info[:, :, 0],
+            "abs",
+            self.swi,
+            False,
+        )
+        for iy in range(self.ny):
+            for ix in range(self.nx):
+                if pcoefX[1, iy, ix] != 0:
+                    t = np.linspace(
+                        self.ts_vis - self.basicpar.reset_frame,
+                        self.te_vis - self.basicpar.reset_frame,
+                        self.te_vis - self.ts_vis + 1,
+                    )
+                    Signal = np.zeros(self.te_vis - self.ts_vis + 1)
+                    for ae in range(self.swi.p + 1):
+                        Signal += pcoefX[ae, iy, ix] * t**ae
+                    Sab = Signal[-1] - Signal[0]
+                    Ie_out[iy, ix] = self.full_info[iy, ix, self.swi.g] * Sab / (self.te_vis - self.ts_vis)
+                    beta_in_e = -self.full_info[
+                        iy, ix, self.swi.Nbb + 1 : self.swi.Nbb + self.swi.p
+                    ] / self.full_info[iy, ix, self.swi.g] ** np.linspace(
+                        1, self.swi.p - 1, num=self.swi.p - 1
+                    )  # in e , -
+                    for _ in range(32):
+                        btcorr = 0
+                        for j in range(2, self.swi.p + 1):
+                            btcorr += beta_in_e[j - 2] * Ie_out[iy, ix] ** (j - 1) * (t[-1] ** j - t[0] ** j)
+                        Ie_out[iy, ix] = (
+                            self.full_info[iy, ix, self.swi.g] * Sab / (self.te_vis - self.ts_vis - btcorr)
+                        )
+                    good[iy, ix] = 1
+
+        return Ie_out, good
+
     def compute_vis_quantities(self, ir_output=None, verbose=False):
         """
         Computations for the visible light characterization.
@@ -1904,70 +1989,26 @@ class Config:
             raise ValueError("Error: did not include polynomial order")
 
         # Get Ie
-        Ie = np.zeros((self.ny, self.nx))
-        Ie_alt = np.zeros((self.ny, self.nx))
-        Ie_alt2 = np.zeros((self.ny, self.nx))
-
         if verbose:
             print("computing Ie using", self.ts_vis, self.te_vis)
-        nlcubeX, nlfitX, nlderX, pcoefX = pyirc.gen_nl_cube(
-            self.vislightfiles,
-            self.formatpars,
-            [self.basicpar.reset_frame, self.ts_vis, self.te_vis],
-            [self.ny, self.nx],
-            self.full_info[:, :, 0],
-            "abs",
-            self.swi,
-            False,
-        )
-        for iy in range(self.ny):
-            for ix in range(self.nx):
-                if pcoefX[1, iy, ix] != 0:
-                    t = np.linspace(
-                        self.ts_vis - self.basicpar.reset_frame,
-                        self.te_vis - self.basicpar.reset_frame,
-                        self.te_vis - self.ts_vis + 1,
-                    )
-                    Signal = np.zeros(self.te_vis - self.ts_vis + 1)
-                    for ae in range(self.swi.p + 1):
-                        Signal += pcoefX[ae, iy, ix] * t**ae
-                    # iterative NL correction
-                    LinSignal = np.copy(Signal)
-                    for _ in range(32):
-                        LS2 = np.copy(LinSignal)
-                        LinSignal = np.copy(Signal)
-                        LS2 += (
-                            (LinSignal[-1] - LinSignal[0])
-                            / (self.te_vis - self.ts_vis)
-                            * (self.ts_vis - self.basicpar.reset_frame)
-                        )
-                        for o in range(2, self.swi.p + 1):
-                            LinSignal -= self.full_info[iy, ix, self.swi.Nbb + o - 1] * LS2**o
-                    Ie[iy, ix] = pcoefX[1, iy, ix] * self.full_info[iy, ix, self.swi.g]
-                    Ie_alt[iy, ix] = (
-                        (LinSignal[-1] - LinSignal[0])
-                        / (self.te_vis - self.ts_vis)
-                        * self.full_info[iy, ix, self.swi.g]
-                    )
-                    Sab = Signal[-1] - Signal[0]
-                    Ie_alt2[iy, ix] = self.full_info[iy, ix, self.swi.g] * Sab / (self.te_vis - self.ts_vis)
-                    beta_in_e = -self.full_info[
-                        iy, ix, self.swi.Nbb + 1 : self.swi.Nbb + self.swi.p
-                    ] / self.full_info[iy, ix, self.swi.g] ** np.linspace(
-                        1, self.swi.p - 1, num=self.swi.p - 1
-                    )  # in e , -
-                    for _ in range(32):
-                        btcorr = 0
-                        for j in range(2, self.swi.p + 1):
-                            btcorr += beta_in_e[j - 2] * Ie_alt2[iy, ix] ** (j - 1) * (t[-1] ** j - t[0] ** j)
-                        Ie_alt2[iy, ix] = (
-                            self.full_info[iy, ix, self.swi.g] * Sab / (self.te_vis - self.ts_vis - btcorr)
-                        )
-                else:
-                    self.is_good[iy, ix] = 0  # error
+        Ie, good_Ie = self.vis_window_current(self.vislightfiles)
+        self.is_good[good_Ie < 0.5] = 0  # error
 
-        # we use the alt2 method
-        Ie[:, :] = Ie_alt2
+        # IR current in the same frames (only needed for the IR subtraction: it sets the charge
+        # scale used to match the IR windows to the visible windows)
+        if self.vis_ir_sub:
+            if verbose:
+                print("computing IR current Ie_ir using", self.ts_vis, self.te_vis)
+            Ie_ir, good_Ie_ir = self.vis_window_current(self.lightfiles)
+            self.is_good[good_Ie_ir < 0.5] = 0  # error
+            if verbose:
+                vis_ir_charge_ratio = Ie[self.is_good > 0.5] / Ie_ir[self.is_good > 0.5]
+                print(
+                    "VIS:IR charge per frame in visible frames: percentiles (5th,50th,95th)",
+                    np.percentile(vis_ir_charge_ratio, 5),
+                    np.percentile(vis_ir_charge_ratio, 50),
+                    np.percentile(vis_ir_charge_ratio, 95),
+                )
 
         # get vis:IR Ie ratio information
         vis_ir_ratio = Ie / self.full_info[:, :, self.swi.I]
@@ -1990,6 +2031,9 @@ class Config:
         QYomega = np.zeros((self.ny, self.nx))
         cdCov = np.zeros((self.ny, self.nx, 3))
         cdNiter = np.zeros((self.ny, self.nx))
+        # IR residual (measured - predicted) of the central pixel, charge-matched, in Phi units
+        if self.vis_ir_sub:
+            ir_resid_Phi00 = np.zeros((self.ny, self.nx))
 
         # Get correlation functions in each block
         nvis = self.te_vis - self.ts_vis - self.tchar2_vis + 1
@@ -2018,6 +2062,17 @@ class Config:
                     darkref_array.append(
                         pyirc.ref_array(self.vislightfiles, self.formatpars, self.ny, tslicesk, False)
                     )
+                if self.vis_ir_sub:
+                    lightref_ir_array = []
+                    darkref_ir_array = []
+                    for k in range(nvis):
+                        tslicesk = (tslices0 + k).tolist()
+                        lightref_ir_array.append(
+                            pyirc.ref_array(self.lightfiles, self.formatpars, self.ny, tslicesk, False)
+                        )
+                        darkref_ir_array.append(
+                            pyirc.ref_array(self.darkfiles, self.formatpars, self.ny, tslicesk, False)
+                        )
             for ix in range(self.nx):
                 if self.is_good[iy, ix] > 0.5:
                     # pull out basic parameters
@@ -2035,6 +2090,8 @@ class Config:
                     )
                     # initialize vector to stack correlation matrices:
                     corr_stack = []
+                    corr_stack_ir = []
+                    med21_ir_stack = []
                     for k in range(nvis):
                         tslicesk = (tslices0 + k).tolist()
                         region_cube = pyirc.pixel_data(
@@ -2079,32 +2136,61 @@ class Config:
                         # (so we multiply the measured variance by the measured/predicted median,
                         # this would perfectly correct for errors in Ie if the detector were exactly linear)
                         med21 = info[1]
+                        # times since reset (tslicesk holds frame numbers), as for ts_vis_ref below
+                        t1 = tslicesk[1] - self.basicpar.reset_frame
+                        t2 = tslicesk[2] - self.basicpar.reset_frame
+                        pw = np.linspace(1, self.swi.p - 1, num=self.swi.p - 1)
+                        q1 = t1 * Ie[iy, ix]
+                        q2 = t2 * Ie[iy, ix]
                         predictmed = (
-                            tslicesk[2]
-                            * Ie[iy, ix]
-                            * (
-                                1.0
-                                - np.sum(
-                                    beta_in_e
-                                    * (tslicesk[2] * Ie[iy, ix])
-                                    ** np.linspace(1, self.swi.p - 1, num=self.swi.p - 1)
-                                )
-                            )
-                            - tslicesk[1]
-                            * Ie[iy, ix]
-                            * (
-                                1.0
-                                - np.sum(
-                                    beta_in_e
-                                    * (tslicesk[1] * Ie[iy, ix])
-                                    ** np.linspace(1, self.swi.p - 1, num=self.swi.p - 1)
-                                )
-                            )
+                            q2 * (1.0 - np.sum(beta_in_e * q2**pw)) - q1 * (1.0 - np.sum(beta_in_e * q1**pw))
                         ) / basicinfo[self.swi.g]
                         if self.basicpar.vis_med_correct:
                             corr_matrix[2][2] /= med21 / predictmed
 
                         corr_stack.append(corr_matrix)
+
+                        # same measurement on the IR flats, in the same time stamps
+                        if self.vis_ir_sub:
+                            region_cube_ir = pyirc.pixel_data(
+                                self.lightfiles,
+                                self.formatpars,
+                                [self.dx * ix, self.dx * (ix + 1), self.dy * iy, self.dy * (iy + 1)],
+                                tslicesk,
+                                [self.sensitivity_spread_cut, True],
+                                False,
+                            )
+                            dark_cube_ir = pyirc.pixel_data(
+                                self.darkfiles,
+                                self.formatpars,
+                                [self.dx * ix, self.dx * (ix + 1), self.dy * iy, self.dy * (iy + 1)],
+                                tslicesk,
+                                [self.sensitivity_spread_cut, False],
+                                False,
+                            )
+                            if self.fullref:
+                                lightref_ir = lightref_ir_array[k]
+                                darkref_ir = darkref_ir_array[k]
+                            else:
+                                lightref_ir = np.zeros((len(self.lightfiles), self.ny, 2 * len(tslicesk) + 1))
+                                darkref_ir = np.zeros((len(self.darkfiles), self.ny, 2 * len(tslicesk) + 1))
+                            info_ir = pyirc.corr_5x5(
+                                region_cube_ir,
+                                dark_cube_ir,
+                                tslicesk,
+                                lightref_ir[:, iy, :],
+                                darkref_ir[:, iy, :],
+                                self.basicpar,
+                                False,
+                            )
+
+                            corr_matrix_ir = info_ir[4]
+                            corr_matrix_ir[2][2] = info_ir[3] - info_ir[2]
+
+                            # keep each IR window separately (and its median signal, for its own current):
+                            # the IR residual is matched to the visible windows by charge, see below
+                            corr_stack_ir.append(corr_matrix_ir)
+                            med21_ir_stack.append(info_ir[1])
                         # end loop over k
 
                     corr_mean = np.mean(corr_stack, axis=0)
@@ -2136,6 +2222,71 @@ class Config:
                     diff = 1
                     count = 0
                     NN = 21
+
+                    ## IR subtraction: the IR flats have no charge pairs, so any difference
+                    # between the measured and predicted IR correlations comes from the calibration
+                    # (gain, IPC, BFE, non-linearity, etc). This residual depends on the charge collected
+                    # so its matched to the visible windows by charge instead of by frame. Steps are:
+                    # 1. Residual of each IR window j, with that window's own current
+                    # 2. For each visible window k, the IR residual at the same charge collected by
+                    #    the end of the window (then linear interpolation between IR windows)
+                    # 3. Then average over the visible windows, convert to DN^2 with the visible current,
+                    #    and remove it from the visible correlations.
+                    # The IR prediction does not depend on Phi, so it is computed once here.
+                    if self.vis_ir_sub:
+                        ts_vis_ref = self.ts_vis - self.basicpar.reset_frame
+                        g_ = basicinfo[self.swi.g]
+                        # the IR flats always see the IR BFE kernel
+                        bfek_ir_model = self.full_info[iy, ix, self.swi.Nb : self.swi.Nbb].reshape(
+                            (2 * np2 + 1, 2 * np2 + 1)
+                        )
+                        avals = [
+                            basicinfo[self.swi.alphaV],
+                            basicinfo[self.swi.alphaH],
+                            basicinfo[self.swi.alphaD],
+                        ]
+                        # DN^2 -> Phi units per unit current (center: variance difference over tchar2-tchar1)
+                        phi_scale = np.full((2 * np2 + 1, 2 * np2 + 1), g_**2 / (2 * self.tchar2_vis))
+                        phi_scale[np2, np2] = g_**2 / (2 * (self.tchar2_vis - self.tchar1_vis))
+
+                        # 1. residual of each IR window
+                        ir_resid_win = np.zeros((nvis, 2 * np2 + 1, 2 * np2 + 1))
+                        for j in range(nvis):
+                            tb = ts_vis_ref + j + self.tchar1_vis
+                            td = ts_vis_ref + j + self.tchar2_vis
+                            # current of this window from its median signal (tb -> td)
+                            Ij = Ie_ir[iy, ix]
+                            for _ in range(32):
+                                btcorr = 0
+                                for m in range(2, self.swi.p + 1):
+                                    btcorr += beta_in_e[m - 2] * Ij ** (m - 1) * (td**m - tb**m)
+                                Ij = g_ * med21_ir_stack[j] / (td - tb - btcorr)
+                            tslices_j = [ts_vis_ref + j, td, ts_vis_ref + j, td, 1]
+                            tslices_j1 = [ts_vis_ref + j, tb, ts_vis_ref + j, tb, 1]
+                            truecorr_j = ftsolve.solve_corr_many(
+                                bfek_ir_model, NN, Ij, g_, beta_in_e, 0.0, tslices_j, avals
+                            )
+                            truecorr_j[2, 2] = (
+                                truecorr_j
+                                - ftsolve.solve_corr_many(
+                                    bfek_ir_model, NN, Ij, g_, beta_in_e, 0.0, tslices_j1, avals
+                                )
+                            )[2][2]
+                            ir_resid_win[j, :, :] = phi_scale / Ij * (corr_stack_ir[j] - truecorr_j)
+
+                        # 2. match by charge at the end of each window
+                        t_end = ts_vis_ref + np.arange(nvis) + self.tchar2_vis
+                        j_match = np.interp(Ie[iy, ix] * t_end, Ie_ir[iy, ix] * t_end, np.arange(nvis))
+                        j_lo = np.floor(j_match).astype(int)
+                        j_hi = np.minimum(j_lo + 1, nvis - 1)
+                        frac = (j_match - j_lo)[:, None, None]
+
+                        # 3. average over the visible windows, and remove from the visible correlations
+                        ir_resid_Phi = np.mean(
+                            (1 - frac) * ir_resid_win[j_lo] + frac * ir_resid_win[j_hi], axis=0
+                        )
+                        ir_resid_Phi00[iy, ix] = ir_resid_Phi[np2, np2]
+                        corr_mean = corr_mean - Ie[iy, ix] / phi_scale * ir_resid_Phi
 
                     while np.max(np.abs(diff)) > tol:
                         ts_vis_ref = self.ts_vis - self.basicpar.reset_frame
@@ -2225,12 +2376,15 @@ class Config:
                     # save information
                     vis_bfek[iy, ix, :, :] = bfek
                     vis_Phi[iy, ix, :, :] = self.bfepar.Phi
-                    op2 = ftsolve.op2_to_pars(self.bfepar.Phi)
-                    QYomega[iy, ix] = op2[0]
-                    cdCov[iy, ix, 0] = op2[1]
-                    cdCov[iy, ix, 1] = op2[2]
-                    cdCov[iy, ix, 2] = op2[3]
-                    cdNiter[iy, ix] = op2[-1]
+                    # per-super-pixel fit of the Phi kernel, skipped with VISMEANPHI,
+                    # in which case only the mean Phi kernel is fit and these columns are 0
+                    if not self.vis_mean_phi_only:
+                        op2 = ftsolve.op2_to_pars(self.bfepar.Phi)
+                        QYomega[iy, ix] = op2[0]
+                        cdCov[iy, ix, 0] = op2[1]
+                        cdCov[iy, ix, 1] = op2[2]
+                        cdCov[iy, ix, 2] = op2[3]
+                        cdNiter[iy, ix] = op2[-1]
 
                     # end loop over super-pixels
         if verbose:
@@ -2256,17 +2410,26 @@ class Config:
         vis_out_data[:, :, 54] = Ie
         vis_out_data[:, :, 55] = cdNiter
         ncol = 56
+        # with the IR subtraction, 2 more columns at the end
+        if self.vis_ir_sub:
+            vis_out_data = np.concatenate((vis_out_data, np.stack((Ie_ir, ir_resid_Phi00), axis=-1)), axis=-1)
+            ncol = 58
         #
         # now we have in each super-pixel, 55 "columns" of data
         # columns  0 .. 24 are the visible BFE kernel in e^-1
         #     (order: dy=-2 dx=-2; dy=-2 dx=-1; dy=-2 dx=0; ...)
         # columns 25 .. 49 are the visible Phi kernel (order: dy=-2 dx=-2; dy=-2 dx=-1; dy=-2 dx=0; ...)
+        # columns 50-53 and 55 are 0 with VISMEANPHI (no per-super-pixel fit)
         # column 50 is the quantum yield omega parameter
         # column 51 is Cxx charge diffusion in pixels^2
         # column 52 is Cxy charge diffusion in pixels^2
         # column 53 is Cyy charge diffusion in pixels^2
         # column 54 is visible current Ie (e per frame)
         # column 55 is number of iterations in p2 kernel
+        # only with the IR subtraction (VISIRSUB):
+        # column 56 is IR current Ie_ir in the visible frames (e per frame)
+        # column 57 is the IR residual (measured - predicted) of the central pixel, matched to the
+        #     visible windows by charge, in Phi units (this is what was removed from Phi00)
         self.vis_col = {
             "BFE00": 12,
             "Phi00": 37,
@@ -2277,6 +2440,9 @@ class Config:
             "Ie": 54,
             "cdNiter": 55,
         }
+        if self.vis_ir_sub:
+            self.vis_col["Ie_ir"] = 56
+            self.vis_col["IRresid00"] = 57
 
         mean_vis_out_data = np.mean(np.mean(vis_out_data, axis=0), axis=0) / np.mean(self.is_good)
         std_vis_out_data = np.sqrt(
