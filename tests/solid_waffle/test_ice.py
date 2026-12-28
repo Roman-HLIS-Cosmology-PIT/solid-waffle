@@ -409,7 +409,6 @@ def test_icefit(tmp_path):
             f"MODS:\n"
             f"  BAND1WT: 0.5\n"
             f"  NITER_REDUCE: 12\n"
-            f"EXTRATHETA: [45.0]\n"
             f"STOP: 1\n"
             f"...\n"
         )
@@ -421,9 +420,9 @@ def test_icefit(tmp_path):
         with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}), pytest.warns(
             RuntimeWarning, match=r"divide by zero encountered in divide"
         ), pytest.warns(RuntimeWarning, match=r"invalid value encountered in divide"):
-            icefit_main(cfg | {"EXTRACT_ONE_FROM_PARALLEL": True})
+            icefit_main(cfg | {"EXTRACT_ONE_FROM_PARALLEL": True, "EXTRATHETA": [45.0]})
             with fits.open(f"{path}/ice_out_x.fits") as f:
-                assert "RELRSP3" not in f
+                assert "RELRSP3" in f
     else:
         with mock.patch.dict(os.environ, {"ICEFIT_ROTATION_KEY": "42"}):
             icefit_main(cfg)
