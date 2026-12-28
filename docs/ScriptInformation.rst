@@ -459,3 +459,23 @@ If you add this keyword to the configuration file:
 ``COPYIRBFE``
 
 and do a visible run, then instead of fitting a visible BFE kernel, we copy the IR BFE kernel. This is recommended when the visible data goes only to a low signal level and a visible BFE fit would be unstable.
+
+VISIRSUB
+--------
+
+If you add this keyword to the configuration file:
+
+``VISIRSUB``
+
+then the IR flats are also measured in the visible time stamps and compared to the
+prediction with no charge pairs. It is matched to each visible window by the charge collected,
+averaged, and subtracted from the visible correlations before solving for Phi.
+
+VISMEANPHI
+----------
+
+If you add this keyword to the configuration file:
+
+``VISMEANPHI``
+
+then the per-super-pixel fit of (omega, Cxx, Cxy, Cyy) to Phi is skipped.
