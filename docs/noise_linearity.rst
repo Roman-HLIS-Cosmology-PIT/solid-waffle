@@ -272,6 +272,12 @@ There are also some *optional* fields:
 
   By default, the flux in each pixel in each group of flats is a free parameter.
 
+* ``"EDGECLIP": 512`` : How far in DN to step back from the boundaries of the ADC. In this case, the fit range is clipped at 512 ... 65535-512=65021 DN. Optional; 512 is the default.
+
+* ``"N_WORKERS_LINEARITY": 2`` : If provided, parallelizes the loop over detector subregions and uses this number of workers.
+
+* ``"CLIPPING": {"MEDIAN": 0}`` : Clipping parameters. The ``MEDIAN`` keyword is either 0 (use clipped mean) or 1 (use median) for filtering the ramp. Additional keywords to control the clipping are allowed: these are ``nsig`` (number of idealized sigmas to clip); and the idealized rms errors ``reset``, ``read``, and ``g`` (gain).
+
 Outputs
 -------
 

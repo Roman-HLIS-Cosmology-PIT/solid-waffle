@@ -407,7 +407,9 @@ def test_icefit(tmp_path):
             f"T_RESET:\n"
             f"  - 8.5\n"
             f"MODS:\n"
+            f"  BAND1WT: 0.5\n"
             f"  NITER_REDUCE: 12\n"
+            f"EXTRATHETA: [45.0]\n"
             f"STOP: 1\n"
             f"...\n"
         )

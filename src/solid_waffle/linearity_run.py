@@ -575,7 +575,8 @@ def build_linearity_file(infile):
 
     - ``"CLIPPING": {"MEDIAN": 0}`` : Clipping parameters. The ``MEDIAN`` keyword is either 0 (use
       clipped mean) or 1 (use median) for filtering the ramp. Additional keywords to control the clipping
-      are allowed.
+      are allowed: these are ``nsig`` (number of idealized sigmas to clip); and the idealized rms errors
+      ``reset``, ``read``, and ``g`` (gain).
 
     - ``"BIAS":`` : The bias information. The bias is extracted from the indicated ``FILE`` and the
       given path through the ASDF tree, and the indicated slice (so here: ``tree["roman"]["data"][1, ...]``).
@@ -585,6 +586,15 @@ def build_linearity_file(infile):
     - ``"EDGECLIP": 512`` : How far in DN to step back from the boundaries of the ADC. In this case, the
       fit range is clipped at 512 ... 65535-512=65021 DN. Optional; 512 is the default.
 
+    - ``FLUXRATIO`` : This allows the ratios of fluxes to be forced to a fixed value. This is a list of
+      lists: for example, ``"FLUXRATIO": [[1, 0, 0.125]]`` is a single constraint that forces the ratio of
+      the flat field fluxes to be flux(grp1)/flux(grp0)=0.125. It is possible to have several such
+      constraints, e.g., ``"FLUXRATIO": [[1, 0, 0.125], [3, 2, 0.5]]`` enforces 2 constraints. It is not
+      allowed for the constraints to be redundant: for example, it would be illegal to write::
+
+        "FLUXRATIO": [[1, 0, 0.125], [2, 1, 2.0], [2, 0, 0.25]]  # don't do this
+
+      By default, the flux in each pixel in each group of flats is a free parameter.
     """
 
     # get the parameters for this run
