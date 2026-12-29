@@ -494,7 +494,7 @@ def extract_from_bands(
         pars[npfix:] = np.linspace(0, (nt - 1) * dt_init, nt)
     else:
         pars[npfix:] = dt_init * timestamps[1:]
-        for tr in tresets:
+        for j, tr in enumerate(tresets):
             _s = np.argwhere(timestamps[1:] >= tr).ravel()
             if j == 2:
                 dt_init = dt_init / 2.0  # initial condition slows down after 3rd decon
