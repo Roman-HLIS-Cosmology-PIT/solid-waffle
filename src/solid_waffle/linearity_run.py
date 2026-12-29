@@ -361,6 +361,8 @@ def _process_strip(
             cutpars=cutpars,
         )
         rampmask = get_gw_mask(flists[j])
+        if isinstance(rampmask, np.ndarray):
+            rampmask = rampmask[:, xmin:xmax]
         for tt in range(np.shape(cube)[0]):
             z = -1.0 + 2.0 * (cube[tt, :, :] - Smin) / (Smax - Smin)  # put in -1 .. +1
 
