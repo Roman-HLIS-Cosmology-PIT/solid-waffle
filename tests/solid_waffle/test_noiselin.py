@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 
 import asdf
 import numpy as np
@@ -10,7 +11,7 @@ from astropy.io import fits
 from numpy.random import RandomState
 from scipy.optimize import curve_fit
 from solid_waffle.histograms import main as hist_main
-from solid_waffle.linearity_run import build_linearity_file, get_clipmean_cube, get_median_cube
+from solid_waffle.linearity_run import build_linearity_file, get_clipmean_cube, get_gw_mask, get_median_cube
 from solid_waffle.noise_run import run_noise
 
 LINEARITY_JSON = """{
@@ -52,6 +53,40 @@ LINEARITY_JSON = """{
 "N_WORKERS_LINEARITY": 2
 }
 """
+
+
+def test_gw_mask(tmp_path):
+    """Test for Guide Window files."""
+
+    tmp_path = str(tmp_path)
+
+    # first build files
+    im = np.zeros((4096, 4096), dtype=np.uint8)
+    for j in range(2):
+        q = fits.PrimaryHDU(im)
+        q.header["GS_XMIN"] = 1024 + 512 * j
+        q.header["GS_XMAX"] = 1040 + 512 * j
+        q.header["GS_YMIN"] = 3072
+        q.header["GS_YMAX"] = 3088
+        q.writeto(tmp_path + f"/f{j:1d}.fits")
+    del im
+
+    # check a couple examples
+    flist = [tmp_path + "/f0.fits", tmp_path + "/f1.fits"]
+    target = np.zeros((4096, 4096), dtype=bool)
+    target[3071:3089, 1023:1041] = True
+    assert np.all(get_gw_mask([flist[0]], row=False, col=False) == target)
+    target[3071:3089, 1535:1553] = True
+    assert np.all(get_gw_mask(flist, row=False, col=False) == target)
+    target[3072:3088, :] = True
+    assert np.all(get_gw_mask(flist, col=False) == target)
+    target[:, 1024:1040] = True
+    target[:, 1536:1552] = True
+    assert np.all(get_gw_mask(flist) == target)
+
+    # cleanup
+    for j in range(2):
+        Path(tmp_path + f"/f{j:1d}.fits").unlink()
 
 
 def _f(x, *p):

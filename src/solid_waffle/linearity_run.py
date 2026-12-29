@@ -17,6 +17,7 @@ from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 
 import asdf
+import fitsio
 import numpy as np
 from astropy.io import fits
 from astropy.time import Time
@@ -208,6 +209,55 @@ def get_clipmean_cube(
     return cube3
 
 
+def get_gw_mask(flist, row=True, col=True):
+    """Returns a mask of GW-affected pixels.
+
+    Parameters
+    ----------
+    flist : list of str
+        List of input FITS files.
+    row, col : bool, optional
+        Whether to mask the rows and columns of the guide windows too.
+
+    Returns
+    -------
+    np.array of bool or bool
+        The mask; 1=affected, 0=not affected. This is a 2D image.
+        Returns a single bool (False) if no valid files found.
+    """
+
+    _first = True
+    mask = False
+    for f in flist:
+        if f[-5:] != ".fits":
+            warnings.warn("Guide window: not a FITS file, skipping ...")
+            continue
+        h = fitsio.read_header(f)
+        if "GS_XMIN" in h:
+            if _first:
+                n = h["NAXIS2"]
+                mask = np.zeros((n, n), dtype=bool)
+                _first = False
+            xmin = np.clip(h["GS_XMIN"], 0, n)
+            xmax = np.clip(h["GS_XMAX"], 0, n)
+            ymin = np.clip(h["GS_YMIN"], 0, n)
+            ymax = np.clip(h["GS_YMAX"], 0, n)
+
+            # extension
+            xmin1 = np.clip(h["GS_XMIN"] - 1, 0, n)
+            xmax1 = np.clip(h["GS_XMAX"] + 1, 0, n)
+            ymin1 = np.clip(h["GS_YMIN"] - 1, 0, n)
+            ymax1 = np.clip(h["GS_YMAX"] + 1, 0, n)
+
+            # central region
+            mask[ymin1:ymax1, xmin1:xmax1] = True
+            if row:
+                mask[ymin:ymax, :] = True
+            if col:
+                mask[:, xmin:xmax] = True
+    return mask
+
+
 def _process_strip(
     i,
     *,
@@ -310,12 +360,15 @@ def _process_strip(
             tend=ntslice[j],
             cutpars=cutpars,
         )
+        rampmask = get_gw_mask(flists[j])
         for tt in range(np.shape(cube)[0]):
             z = -1.0 + 2.0 * (cube[tt, :, :] - Smin) / (Smax - Smin)  # put in -1 .. +1
 
             # apply weights; the internal linear algebra is in float64
             # if outside the range, mask that pixel
-            mask = np.where(np.abs(z) < 1, w[j], 0.0).astype(np.float64, copy=False)
+            mask = np.where(np.logical_or(np.logical_not(np.abs(z) < 1), rampmask), 0.0, w[j]).astype(
+                np.float64, copy=False
+            )
 
             u = np.zeros((p_order + 1, nside, dx))
             for L in range(p_order + 1):
