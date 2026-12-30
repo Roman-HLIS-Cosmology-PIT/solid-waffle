@@ -453,6 +453,7 @@ def extract_from_bands(
         The spacing between wavelength samples (if we skip some).
     dt_init : float, optional
         The initial condition for the range of thicknesses.
+        Divides by 2 after 3 resets.
     nfix : bool, optional
         Whether to force the indices of refraction to be fixed.
     timestamps : np.npdarray of float, optional
@@ -494,8 +495,10 @@ def extract_from_bands(
         pars[npfix:] = np.linspace(0, (nt - 1) * dt_init, nt)
     else:
         pars[npfix:] = dt_init * timestamps[1:]
-        for tr in tresets:
+        for j, tr in enumerate(tresets):
             _s = np.argwhere(timestamps[1:] >= tr).ravel()
+            if j == 2:
+                dt_init = dt_init / 2.0  # initial condition slows down after 3rd decon
             if len(_s) > 0:
                 smin = _s[0]
                 pars[npfix + smin :] = dt_init * (timestamps[1 + smin :] - tr)
