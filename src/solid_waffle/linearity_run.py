@@ -360,7 +360,7 @@ def _process_strip(
             tend=ntslice[j],
             cutpars=cutpars,
         )
-        rampmask = get_gw_mask(flists[j])
+        rampmask = get_gw_mask(flists[j], row=False, col=False)
         if isinstance(rampmask, np.ndarray):
             rampmask = rampmask[:, xmin:xmax]
         for tt in range(np.shape(cube)[0]):
@@ -383,12 +383,14 @@ def _process_strip(
                 Amat[L, offset_j, :, :] -= mu * tt
                 Amat[offset_j + 1, L, :, :] -= mu
                 Amat[L, offset_j + 1, :, :] -= mu
-            del mu
-            Amat[offset_j, offset_j, :, :] += mask * tt**2
-            Amat[offset_j, offset_j + 1, :, :] += mask * tt
-            Amat[offset_j + 1, offset_j, :, :] += mask * tt
-            Amat[offset_j + 1, offset_j + 1, :, :] += mask
-            del mask
+            del mu, mask
+            # this constrains the pixel if it's fully masked
+            mask2 = np.where(np.logical_not(np.abs(z) < 1), 0.0, w[j]).astype(np.float64, copy=False)
+            Amat[offset_j, offset_j, :, :] += mask2 * tt**2
+            Amat[offset_j, offset_j + 1, :, :] += mask2 * tt
+            Amat[offset_j + 1, offset_j, :, :] += mask2 * tt
+            Amat[offset_j + 1, offset_j + 1, :, :] += mask2
+            del mask2
         del cube
 
     # check invertibility (log determinant to avoid underflow/overflow)
@@ -666,7 +668,7 @@ def build_linearity_file(infile):
 
     # get sizes of things
     nside = pyirc.get_nside(pars["RAMPS"][0]["FORMAT"])
-    ncblock = 64  # split into blocks to speed things up -- must be a power of 2
+    ncblock = 128  # split into blocks to speed things up -- must be a power of 2
     dx = nside // ncblock
     nramps = len(pars["RAMPS"])
 
