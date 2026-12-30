@@ -453,6 +453,7 @@ def extract_from_bands(
         The spacing between wavelength samples (if we skip some).
     dt_init : float, optional
         The initial condition for the range of thicknesses.
+        Divides by 2 after 3 resets.
     nfix : bool, optional
         Whether to force the indices of refraction to be fixed.
     timestamps : np.npdarray of float, optional
