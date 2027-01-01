@@ -11,6 +11,7 @@ from astropy.io import fits
 from numpy.random import RandomState
 from scipy.optimize import curve_fit
 from solid_waffle.histograms import main as hist_main
+from solid_waffle.linearity_resample import resample_from_dict
 from solid_waffle.linearity_run import build_linearity_file, get_clipmean_cube, get_gw_mask, get_median_cube
 from solid_waffle.noise_run import run_noise
 
@@ -206,8 +207,12 @@ def test_intlin(tmp_path):
             print(
                 "-->",
                 fn,
-                np.mean(data[0, :, :, :nside], axis=(-2, -1)),
-                np.std(data[0, :, :, :nside], axis=(-2, -1)),
+                np.median(data[0, :, :, :nside], axis=(-2, -1)),
+                (
+                    np.percentile(data[0, :, :, :nside], 75, axis=(-2, -1))
+                    - np.percentile(data[0, :, :, :nside], 25, axis=(-2, -1))
+                )
+                / 1.349,
             )
             cleanuplist.append(f"data_{x[0]:s}_{sq+1:03d}")
 
@@ -390,7 +395,8 @@ def test_intlin(tmp_path):
 
             # now check modified linearity from forcing a flux ratio
             if q == 3:
-                ratio = af["roman"]["pflat"][0] / af["roman"]["pflat"][1]
+                with pytest.warns(RuntimeWarning, match=r".*invalid value encountered in divide.*"):
+                    ratio = af["roman"]["pflat"][0] / af["roman"]["pflat"][1]
                 print("percentiles", np.nanpercentile(ratio, 10), np.nanpercentile(ratio, 90))
                 assert np.nanpercentile(ratio, 10) > 7.995
                 assert np.nanpercentile(ratio, 90) < 8.005
@@ -492,6 +498,92 @@ def test_intlin(tmp_path):
             assert ff[0].header["SLICE010"] == "max error"
             assert ff[0].header["SLICE011"][:7] == "quality"
             assert np.allclose(af["roman"]["pflat"], ff["PFLAT"].data, rtol=1.0e-6)
+
+        if q == 0:
+            # resampling test
+            asdf.AsdfFile({"roman": {"data": np.full((4096, 4096), 10.0, dtype=np.float32)}}).write_to(
+                tmp_path + "/roman_wfi_read_DUMMY99999999_SCA06.asdf"
+            )
+            asdf.AsdfFile({"roman": {"data": np.full((4096, 4096), 1.75, dtype=np.float32)}}).write_to(
+                tmp_path + "/roman_wfi_gain_DUMMY99999999_SCA06.asdf"
+            )
+            os.makedirs(tmp_path + "/resampling")
+            newval, outfiles = resample_from_dict(
+                json.loads(LINEARITY_JSON.replace(r"$TMPDIR", tmp_path)),
+                2027,
+                tmp_path + "/resampling",
+                max_workers=2,
+                nmax=4,
+                maxframes=4,
+            )
+            print(tmp_path + "/resampling")
+            print(newval)
+            print(outfiles)
+
+            assert newval == {
+                "SCA": 6,
+                "RAMPS": [
+                    {
+                        "FORMAT": 1,
+                        "FILE": f"{tmp_path}/resampling/99999999_data_hiflat_001.fits",
+                        "START": 1,
+                        "NRAMP": 3,
+                        "TSTART": 2,
+                    },
+                    {
+                        "FORMAT": 1,
+                        "FILE": f"{tmp_path}/resampling/99999999_data_loflat_001.fits",
+                        "START": 1,
+                        "NRAMP": 3,
+                        "TSTART": 2,
+                    },
+                    {
+                        "FORMAT": 1,
+                        "FILE": f"{tmp_path}/resampling/99999999_data_dark_001.fits",
+                        "START": 1,
+                        "NRAMP": 4,
+                        "TSTART": 2,
+                    },
+                ],
+                "DARK": -1,
+                "TFRAME": 3.16,
+                "P_ORDER": 5,
+                "OUTPUT": f"{tmp_path}/roman_wfi_linearitylegendre_DUMMY99999999_SCA06_RESAMPLED.asdf",
+                "SIGN": 1,
+                "SLOPECUT": 0.25,
+                "BIAS": {"FILE": f"{tmp_path}/noiseprop.fits"},
+                "NEGATIVEPAD": 500,
+                "N_WORKERS_LINEARITY": 2,
+            }
+
+            assert outfiles == [
+                f"{tmp_path}/resampling/99999999_data_hiflat_001.fits",
+                f"{tmp_path}/resampling/99999999_data_hiflat_002.fits",
+                f"{tmp_path}/resampling/99999999_data_hiflat_003.fits",
+                f"{tmp_path}/resampling/99999999_data_loflat_001.fits",
+            ]
+
+            # cleanup resampling
+            Path(tmp_path + "/roman_wfi_read_DUMMY99999999_SCA06.asdf").unlink()
+            Path(tmp_path + "/roman_wfi_gain_DUMMY99999999_SCA06.asdf").unlink()
+            for ir, ofile in enumerate(outfiles):
+                with fits.open(ofile) as f:
+                    assert np.shape(f[0].data) == (4, 4096, 4224)
+                    medval = np.median(f[0].data[:, 512:640, 2048:2176], axis=(-2, -1))
+                    print(medval)
+                    if ir < 3:
+                        assert np.allclose(medval, np.array([5012, 8038, 10951, 13760]), atol=30.0)
+                    else:
+                        assert np.allclose(medval, np.array([5012, 5320, 5625, 5930]), atol=30.0)
+                    if ir == 0:
+                        prev = np.copy(f[0].data[:, 512:640, 2048:2176])
+                    if ir == 1:
+                        diff = f[0].data[:, 512:640, 2048:2176].astype(np.int32) - prev.astype(np.int32)
+                        diff = (
+                            np.percentile(diff, 75, axis=(-2, -1)) - np.percentile(diff, 25, axis=(-2, -1))
+                        ) / 1.349
+                        assert np.allclose(diff**2, np.array([198, 3429, 6409, 8864]), rtol=0.1)
+                Path(ofile).unlink()
 
     # test linearity exceptions
     with pytest.raises(ValueError):
