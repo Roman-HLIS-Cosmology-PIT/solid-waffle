@@ -515,6 +515,7 @@ def test_intlin(tmp_path):
                 max_workers=2,
                 nmax=4,
                 maxframes=4,
+                extractfirst=True,
             )
             print(tmp_path + "/resampling")
             print(newval)
