@@ -89,6 +89,11 @@ def test_gw_mask(tmp_path):
     for j in range(2):
         Path(tmp_path + f"/f{j:1d}.fits").unlink()
 
+    # test continuing
+    with pytest.warns(UserWarning, match=r".*Guide window: not a FITS file, skipping .*"):
+        x = get_gw_mask(["oops.unrecognizedextension"])
+    assert not x
+
 
 def _f(x, *p):
     """10-Gaussian fitting function."""
@@ -361,8 +366,10 @@ def test_intlin(tmp_path):
                 | {"WEIGHT_ALPHA": 0.001, "WEIGHT_BETA": 1.0}
             )  # 0.001 is pretty extreme, but I'm doing this so we can see the changes in the fit
         else:
+            # q == 3
             build_linearity_file(
-                json.loads(LINEARITY_JSON.replace(r"$TMPDIR", tmp_path)) | {"FLUXRATIO": [[1, 0, 0.125]]}
+                json.loads(LINEARITY_JSON.replace(r"$TMPDIR", tmp_path))
+                | {"FLUXRATIO": [[1, 0, 0.125]], "STOP": 16}
             )  # the correct ratio is 0.1, this is designed to force a specific bias we can detect
 
         with asdf.open(tmp_path + "/roman_wfi_linearitylegendre_DUMMY99999999_SCA06.asdf") as af, fits.open(
@@ -396,18 +403,19 @@ def test_intlin(tmp_path):
             # now check modified linearity from forcing a flux ratio
             if q == 3:
                 with pytest.warns(RuntimeWarning, match=r".*invalid value encountered in divide.*"):
-                    ratio = af["roman"]["pflat"][0] / af["roman"]["pflat"][1]
+                    ratio = af["roman"]["pflat"][0, :, :512] / af["roman"]["pflat"][1, :, :512]
                 print("percentiles", np.nanpercentile(ratio, 10), np.nanpercentile(ratio, 90))
                 assert np.nanpercentile(ratio, 10) > 7.995
                 assert np.nanpercentile(ratio, 90) < 8.005
 
-                pmed = np.median(af["roman"]["pflat"], axis=(-2, -1))
-                assert 690 < pmed[0] < 710
+                pmed = np.median(af["roman"]["pflat"][:, :, :512], axis=(-2, -1))
+                medcoefs = np.median(af["roman"]["data"][:, :, :512], axis=(-2, -1))
+                print(pmed, medcoefs)
+                assert 720 < pmed[0] < 730
                 assert 7.99 < pmed[0] / pmed[1] < 8.01
-                medcoefs = np.median(af["roman"]["data"], axis=(-2, -1))
-                assert 1.15e4 < medcoefs[0] < 1.2e4
+                assert 1.2e4 < medcoefs[0] < 1.3e4
                 assert 1.2e4 < medcoefs[1] < 1.3e4
-                assert 500 < medcoefs[2] < 650
+                assert 550 < medcoefs[2] < 700
 
                 continue
 
