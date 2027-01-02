@@ -2,6 +2,8 @@
 
 import json
 import os
+import warnings
+from pathlib import Path
 
 import asdf
 import numpy as np
@@ -10,7 +12,8 @@ from astropy.io import fits
 from numpy.random import RandomState
 from scipy.optimize import curve_fit
 from solid_waffle.histograms import main as hist_main
-from solid_waffle.linearity_run import build_linearity_file
+from solid_waffle.linearity_resample import resample_from_dict
+from solid_waffle.linearity_run import build_linearity_file, get_clipmean_cube, get_gw_mask, get_median_cube
 from solid_waffle.noise_run import run_noise
 
 LINEARITY_JSON = """{
@@ -48,9 +51,49 @@ LINEARITY_JSON = """{
   {
     "FILE": "$TMPDIR/noiseprop.fits"
   },
-"NEGATIVEPAD": 500
+"NEGATIVEPAD": 500,
+"N_WORKERS_LINEARITY": 2
 }
 """
+
+
+def test_gw_mask(tmp_path):
+    """Test for Guide Window files."""
+
+    tmp_path = str(tmp_path)
+
+    # first build files
+    im = np.zeros((4096, 4096), dtype=np.uint8)
+    for j in range(2):
+        q = fits.PrimaryHDU(im)
+        q.header["GS_XMIN"] = 1024 + 512 * j
+        q.header["GS_XMAX"] = 1040 + 512 * j
+        q.header["GS_YMIN"] = 3072
+        q.header["GS_YMAX"] = 3088
+        q.writeto(tmp_path + f"/f{j:1d}.fits")
+    del im
+
+    # check a couple examples
+    flist = [tmp_path + "/f0.fits", tmp_path + "/f1.fits"]
+    target = np.zeros((4096, 4096), dtype=bool)
+    target[3071:3089, 1023:1041] = True
+    assert np.all(get_gw_mask([flist[0]], row=False, col=False) == target)
+    target[3071:3089, 1535:1553] = True
+    assert np.all(get_gw_mask(flist, row=False, col=False) == target)
+    target[3072:3088, :] = True
+    assert np.all(get_gw_mask(flist, col=False) == target)
+    target[:, 1024:1040] = True
+    target[:, 1536:1552] = True
+    assert np.all(get_gw_mask(flist) == target)
+
+    # cleanup
+    for j in range(2):
+        Path(tmp_path + f"/f{j:1d}.fits").unlink()
+
+    # test continuing
+    with pytest.warns(UserWarning, match=r".*Guide window: not a FITS file, skipping .*"):
+        x = get_gw_mask(["oops.unrecognizedextension"])
+    assert not x
 
 
 def _f(x, *p):
@@ -170,8 +213,12 @@ def test_intlin(tmp_path):
             print(
                 "-->",
                 fn,
-                np.mean(data[0, :, :, :nside], axis=(-2, -1)),
-                np.std(data[0, :, :, :nside], axis=(-2, -1)),
+                np.median(data[0, :, :, :nside], axis=(-2, -1)),
+                (
+                    np.percentile(data[0, :, :, :nside], 75, axis=(-2, -1))
+                    - np.percentile(data[0, :, :, :nside], 25, axis=(-2, -1))
+                )
+                / 1.349,
             )
             cleanuplist.append(f"data_{x[0]:s}_{sq+1:03d}")
 
@@ -297,24 +344,84 @@ def test_intlin(tmp_path):
         assert nf["AMP33"].header["RU_PINK"] < 0.3
         assert 2.0 < np.median(nf["AMP33"].data[1]) < 3.0
 
+    # cubes
+    flist_hi = [tmp_path + f"/99999999_data_hiflat_{i:03d}.fits" for i in range(1, 4)]
+    cube1 = get_clipmean_cube(flist_hi, fileformat=6, xmin=512, xmax=768, tstart=2, tend=10, sign=1)
+    cube2 = get_median_cube(flist_hi, fileformat=6, xmin=512, xmax=768, tstart=2, tend=10, sign=1)
+    assert 22600 < np.median(cube1[4]) < 22700
+    assert 22600 < np.median(cube2[4]) < 22700
+    assert 0.25 < np.abs(np.median(cube1[4]) - np.median(cube2[4])) < 4.25
+    assert 34 < np.percentile(cube2 - cube1, 75) - np.percentile(cube2 - cube1, 25) < 37
+
     # linearity test
-    for q in range(2):
+    for q in range(4):
         if q == 0:
             with open(tmp_path + "/linearity.json", "w") as fl:
                 fl.write(LINEARITY_JSON.replace(r"$TMPDIR", tmp_path))
             build_linearity_file(tmp_path + "/linearity.json")
-        else:
+        elif q == 1:
             build_linearity_file(json.loads(LINEARITY_JSON.replace(r"$TMPDIR", tmp_path)))
+        elif q == 2:
+            build_linearity_file(
+                json.loads(LINEARITY_JSON.replace(r"$TMPDIR", tmp_path))
+                | {"WEIGHT_ALPHA": 0.001, "WEIGHT_BETA": 1.0}
+            )  # 0.001 is pretty extreme, but I'm doing this so we can see the changes in the fit
+        else:
+            # q == 3
+            build_linearity_file(
+                json.loads(LINEARITY_JSON.replace(r"$TMPDIR", tmp_path))
+                | {"FLUXRATIO": [[1, 0, 0.125]], "STOP": 16}
+            )  # the correct ratio is 0.1, this is designed to force a specific bias we can detect
+
         with asdf.open(tmp_path + "/roman_wfi_linearitylegendre_DUMMY99999999_SCA06.asdf") as af, fits.open(
             tmp_path + "/roman_wfi_linearitylegendre_DUMMY99999999_SCA06.fits"
         ) as ff:
-            print(af.info(max_rows=None))
-
             # shapes
             for leaf in ["Smax", "Smin", "Sref", "dark", "dq", "maxerr"]:
                 assert np.shape(af["roman"][leaf]) == (4096, 4096)
             assert np.shape(af["roman"]["data"]) == (6, 4096, 4096)
             assert np.shape(af["roman"]["ramperr"]) == (3, 4096, 4096)
+
+            # check modified weights
+            if q == 2:
+                pinfo = af["roman"]["processinfo"]
+                print(pinfo["weights"] + 0.0)
+                print(pinfo["firstpassfluxes"] + 0.0)
+                print(pinfo["meansamples"] + 0.0)
+                aref = np.array(
+                    [1.6565877e04, 1.8370801e04, 1.3255306e03, 5.7246033e01, 3.6653282e01, -3.2119486e00],
+                    dtype=np.float32,
+                )
+                assert np.all(
+                    np.abs(np.median(af["roman"]["data"], axis=(-2, -1)) - aref) < 0.05 * np.abs(aref) + 0.5
+                )
+                assert np.allclose(pinfo["firstpassfluxes"], np.array([2883, 314, 0]), atol=1.5)
+                assert np.allclose(
+                    pinfo["meansamples"], np.array([8.98334157, 8.98288828, 4.63121694]), atol=0.1
+                )
+                continue
+
+            # now check modified linearity from forcing a flux ratio
+            if q == 3:
+                with warnings.catch_warnings():
+                    warnings.filterwarnings(
+                        "ignore", message=".*invalid value encountered in divide.*", category=RuntimeWarning
+                    )
+                    ratio = af["roman"]["pflat"][0, :, :512] / af["roman"]["pflat"][1, :, :512]
+                print("percentiles", np.nanpercentile(ratio, 10), np.nanpercentile(ratio, 90))
+                assert np.nanpercentile(ratio, 10) > 7.995
+                assert np.nanpercentile(ratio, 90) < 8.005
+
+                pmed = np.median(af["roman"]["pflat"][:, :, :512], axis=(-2, -1))
+                medcoefs = np.median(af["roman"]["data"][:, :, :512], axis=(-2, -1))
+                print(pmed, medcoefs)
+                assert 720 < pmed[0] < 730
+                assert 7.99 < pmed[0] / pmed[1] < 8.01
+                assert 1.2e4 < medcoefs[0] < 1.3e4
+                assert 1.2e4 < medcoefs[1] < 1.3e4
+                assert 550 < medcoefs[2] < 700
+
+                continue
 
             # now all the tests of the output
             assert 33500 < np.median(af["roman"]["Smax"]) < 33650
@@ -371,6 +478,12 @@ def test_intlin(tmp_path):
                 "99999999_data_dark_004.fits",
             ]
 
+            # weighting information
+            pinfo = af["roman"]["processinfo"]
+            assert np.allclose(pinfo["weights"], np.ones(3))
+            assert np.allclose(pinfo["firstpassfluxes"], np.array([2883, 314, 0]), atol=1.5)
+            assert np.allclose(pinfo["meansamples"], np.array([8.98334157, 8.98288828, 4.63121694]), atol=0.1)
+
             # timestamps
             assert len(meta["mjd"]) == 3
             assert not np.isfinite(meta["mjd"][2][0])
@@ -398,7 +511,102 @@ def test_intlin(tmp_path):
             assert ff[0].header["SLICE011"][:7] == "quality"
             assert np.allclose(af["roman"]["pflat"], ff["PFLAT"].data, rtol=1.0e-6)
 
-    # test exceptions
+        if q == 0:
+            # resampling test
+            asdf.AsdfFile({"roman": {"data": np.full((4096, 4096), 10.0, dtype=np.float32)}}).write_to(
+                tmp_path + "/roman_wfi_read_DUMMY99999999_SCA06.asdf"
+            )
+            asdf.AsdfFile({"roman": {"data": np.full((4096, 4096), 1.75, dtype=np.float32)}}).write_to(
+                tmp_path + "/roman_wfi_gain_DUMMY99999999_SCA06.asdf"
+            )
+            os.makedirs(tmp_path + "/resampling")
+            newval, outfiles = resample_from_dict(
+                json.loads(LINEARITY_JSON.replace(r"$TMPDIR", tmp_path)),
+                2027,
+                tmp_path + "/resampling",
+                max_workers=2,
+                nmax=4,
+                maxframes=4,
+                extractfirst=True,
+            )
+            print(tmp_path + "/resampling")
+            print(newval)
+            print(outfiles)
+
+            assert newval == {
+                "SCA": 6,
+                "RAMPS": [
+                    {
+                        "FORMAT": 1,
+                        "FILE": f"{tmp_path}/resampling/99999999_data_hiflat_001.fits",
+                        "START": 1,
+                        "NRAMP": 3,
+                        "TSTART": 2,
+                    },
+                    {
+                        "FORMAT": 1,
+                        "FILE": f"{tmp_path}/resampling/99999999_data_loflat_001.fits",
+                        "START": 1,
+                        "NRAMP": 3,
+                        "TSTART": 2,
+                    },
+                    {
+                        "FORMAT": 1,
+                        "FILE": f"{tmp_path}/resampling/99999999_data_dark_001.fits",
+                        "START": 1,
+                        "NRAMP": 4,
+                        "TSTART": 2,
+                    },
+                ],
+                "DARK": -1,
+                "TFRAME": 3.16,
+                "P_ORDER": 5,
+                "OUTPUT": f"{tmp_path}/roman_wfi_linearitylegendre_DUMMY99999999_SCA06_RESAMPLED.asdf",
+                "SIGN": 1,
+                "SLOPECUT": 0.25,
+                "BIAS": {"FILE": f"{tmp_path}/noiseprop.fits"},
+                "NEGATIVEPAD": 500,
+                "N_WORKERS_LINEARITY": 2,
+            }
+
+            assert outfiles == [
+                f"{tmp_path}/resampling/99999999_data_hiflat_001.fits",
+                f"{tmp_path}/resampling/99999999_data_hiflat_002.fits",
+                f"{tmp_path}/resampling/99999999_data_hiflat_003.fits",
+                f"{tmp_path}/resampling/99999999_data_loflat_001.fits",
+            ]
+
+            # cleanup resampling
+            Path(tmp_path + "/roman_wfi_read_DUMMY99999999_SCA06.asdf").unlink()
+            Path(tmp_path + "/roman_wfi_gain_DUMMY99999999_SCA06.asdf").unlink()
+            for ir, ofile in enumerate(outfiles):
+                with fits.open(ofile) as f:
+                    assert np.shape(f[0].data) == (4, 4096, 4224)
+                    medval = np.median(f[0].data[:, 512:640, 2048:2176], axis=(-2, -1))
+                    print(medval)
+                    if ir < 3:
+                        assert np.allclose(medval, np.array([5012, 8038, 10951, 13760]), atol=30.0)
+                    else:
+                        assert np.allclose(medval, np.array([5012, 5320, 5625, 5930]), atol=30.0)
+                    if ir == 0:
+                        prev = np.copy(f[0].data[:, 512:640, 2048:2176])
+                    if ir == 1:
+                        diff = f[0].data[:, 512:640, 2048:2176].astype(np.int32) - prev.astype(np.int32)
+                        diff = (
+                            np.percentile(diff, 75, axis=(-2, -1)) - np.percentile(diff, 25, axis=(-2, -1))
+                        ) / 1.349
+                        assert np.allclose(diff**2, np.array([198, 3429, 6409, 8864]), rtol=0.1)
+                Path(ofile).unlink()
+
+    # test linearity exceptions
+    with pytest.raises(ValueError):
+        build_linearity_file(
+            json.loads(
+                LINEARITY_JSON.replace(r"$TMPDIR", tmp_path).replace(r"noiseprop.fits", r"noiseprop.xlsx")
+            )
+        )
+
+    # test noise exceptions
     with pytest.raises(ValueError):
         run_noise(
             {

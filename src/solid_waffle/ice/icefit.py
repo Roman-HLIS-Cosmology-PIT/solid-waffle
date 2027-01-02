@@ -45,6 +45,7 @@ MOD_COMMENTS = {
     "BAND4WT": "Weight for Band 4",
     "BAND5WT": "Weight for Band 5",
     "BAND6WT": "Weight for Band 6",
+    "NITER_REDUCE": "Reduce number of iterations",
 }
 
 
@@ -500,12 +501,14 @@ def extract_from_bands(
                 smin = _s[0]
                 pars[npfix + smin :] = dt_init * (timestamps[1 + smin :] - tr)
 
+    niter_reduce = 1 if mods is None else mods.get("NITER_REDUCE", 1)  # for testing
+
     pars_out, rmsi, rmsf, _ = get_best_coating(
         ratio_target,
         pars,
         wl,
         rel=0.25,
-        niter=24,
+        niter=24 // niter_reduce,
         theta=theta,
         timestamps=timestamps,
         nfix=nfix,
@@ -520,7 +523,7 @@ def extract_from_bands(
         pars_out,
         wl,
         rel=0.4,
-        niter=50,
+        niter=50 // niter_reduce,
         theta=theta,
         timestamps=timestamps,
         nfix=nfix,
