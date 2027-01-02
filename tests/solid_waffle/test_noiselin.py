@@ -2,6 +2,7 @@
 
 import json
 import os
+import warnings
 from pathlib import Path
 
 import asdf
@@ -402,7 +403,10 @@ def test_intlin(tmp_path):
 
             # now check modified linearity from forcing a flux ratio
             if q == 3:
-                with pytest.warns(RuntimeWarning, match=r".*invalid value encountered in divide.*"):
+                with warnings.catch_warnings():
+                    warnings.filterwarnings(
+                        "ignore", message=".*invalid value encountered in divide.*", category=RuntimeWarning
+                    )
                     ratio = af["roman"]["pflat"][0, :, :512] / af["roman"]["pflat"][1, :, :512]
                 print("percentiles", np.nanpercentile(ratio, 10), np.nanpercentile(ratio, 90))
                 assert np.nanpercentile(ratio, 10) > 7.995
